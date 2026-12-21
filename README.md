@@ -4,7 +4,6 @@
 разработка, анализ/генерация/валидация XML, операции с информационными базами, работа в живой базе через веб-клиент и Vanessa Automation (открытие форм, заполнение данных, тестирование), а также локальный поиск по стандартам и диагностикам v8std/ACC/BSLLS.
 
 Проект объединяет идеи и возможности:
-- [**rea**](https://github.com/morluto/rea) — слоистая архитектура, единые контракты CLI/MCP, `Result`/Evidence-конверты, `setup` и `doctor`.
 - [**cc-1c-skills**](https://github.com/Nikolay-Shirokov/cc-1c-skills) — Playwright-движок автоматизации веб-клиента (`runtime/web-engine/`), XML-спецификации (`docs/specs/`), хуки (`hooks/`), формат `.v8-project.json` и Agent Skills.
 - [**vanessa-runner**](https://github.com/vanessa-opensource/vanessa-runner) — единые операции с ИБ/конфигурацией/расширениями/EPF, поддержка `autumn-properties.json` и `VRUNNER_*`, HTTP MCP-клиент для Vanessa Automation.
 - [**vanessa-automation**](https://github.com/Pr-Mex/vanessa-automation) — мост ко всем 44 живым MCP-инструментам (формы, таблицы, диалоги, TestClient, логи), работа с Gherkin `.feature`.
@@ -114,7 +113,6 @@ npm run test:src
 - [vanessa-runner](https://github.com/vanessa-opensource/vanessa-runner) — CLI/MCP-раннер операций разработки и тестирования 1С.
 - [vanessa-automation](https://github.com/Pr-Mex/vanessa-automation) — BDD-фреймворк тестирования 1С и протокол живых MCP-инструментов TestClient.
 - [v8std](https://github.com/zeegin/v8std) — стандарты разработки 1С и индекс диагностик АПК/BSLLS/v8-code-style.
-- [rea](https://github.com/morluto/rea) — архитектура единого CLI/MCP-инструментария для AI-агентов.
 
 ## Лицензия
 

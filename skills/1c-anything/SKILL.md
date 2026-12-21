@@ -5,7 +5,7 @@ description: Unified AI toolkit for 1C:Enterprise development, XML inspection/sc
 
 # 1C-Anything
 
-Unified Node.js MCP server and CLI (`1ca` / `1c-anything`) combining workflows from `rea`, `cc-1c-skills`, `vanessa-runner`, `vanessa-automation`, and `v8std`.
+Unified Node.js MCP server and CLI (`1ca` / `1c-anything`) combining workflows from `cc-1c-skills`, `vanessa-runner`, `vanessa-automation`, and `v8std`.
 
 ## When to use
 
