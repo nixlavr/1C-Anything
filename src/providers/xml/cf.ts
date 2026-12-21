@@ -131,6 +131,10 @@ export function cfInit(options: {
 \t\t\t\t<xr:ClassId>e68182ea-4237-4383-967f-90c1e3370bc7</xr:ClassId>
 \t\t\t\t<xr:ObjectId>${newUuid()}</xr:ObjectId>
 \t\t\t</xr:ContainedObject>
+\t\t\t<xr:ContainedObject>
+\t\t\t\t<xr:ClassId>fb282519-d103-4dd3-bc12-cb271d631dfc</xr:ClassId>
+\t\t\t\t<xr:ObjectId>${newUuid()}</xr:ObjectId>
+\t\t\t</xr:ContainedObject>
 \t\t</InternalInfo>
 \t\t<Properties>
 \t\t\t<Name>${escXmlText(name)}</Name>
