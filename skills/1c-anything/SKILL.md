@@ -26,6 +26,7 @@ Use `1c-anything` tools whenever working with:
 5. **Apply to infobase**: `db_load_xml` / `db_load_cf` / `epf_build` → `db_update` → `db_syntax_check`.
 6. **Test in live UI**:
    - Web client (Playwright): `web_start` → `web_status` → `web_form_action` / `web_exec` → `web_shot` → `web_stop`.
+   - Native TestManager → TestClient, no Vanessa needed (see `1c-testclient`): `tc_run_feature` / `tc_run_scenario`, or `tc_start` → `tc_inspect` → `tc_run_scenario` → `tc_stop`.
    - TestClient / BDD (Vanessa MCP): `va_start` → `va_run_feature` or `va_call_tool` → `va_status` → `va_stop`.
 
 ## Evidence discipline

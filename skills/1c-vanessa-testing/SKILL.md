@@ -5,6 +5,8 @@ description: Control live Vanessa Automation sessions over MCP HTTP, run Russian
 
 # 1C Vanessa Automation & BDD Skill
 
+If Vanessa Automation is not installed, or the scenario uses only common form steps, prefer the `1c-testclient` skill (`tc_*` tools).
+
 ## Managing Vanessa Automation MCP sessions
 1. `va_start` — launches 1C in `/TESTMANAGER` mode with `runMcp;mcpPort=<port>` (requires `client_mcp` extension and `vanessa-automation-single.epf`).
 2. `va_status` — checks `isRunning`, `runId`, and `get_test_results`.
