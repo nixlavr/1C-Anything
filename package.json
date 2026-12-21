@@ -32,7 +32,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "node --import tsx src/cli/index.ts",
     "mcp": "node ./bin/1ca.mjs mcp",
-    "test": "node --test dist/tests/*.test.js",
+    "test": "node --import tsx --test tests/*.test.ts",
     "test:src": "node --import tsx --test tests/*.test.ts",
     "check": "npm run typecheck && npm run build && npm run test:src",
     "clean": "rm -rf dist"
