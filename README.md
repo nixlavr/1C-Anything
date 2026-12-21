@@ -1,2 +1,112 @@
-# 1C-Anything-
-AI-powered toolbox for 1C Enterprise: reverse engineering, code analysis, automation, and development.
+# 1C-Anything
+
+Единый AI-инструментарий на **Node.js / TypeScript** для работы с **1С:Предприятие 8.3**:
+разработка, анализ/генерация/валидация XML, операции с информационными базами, работа в живой базе через веб-клиент и Vanessa Automation (открытие форм, заполнение данных, тестирование), а также локальный поиск по стандартам и диагностикам v8std/ACC/BSLLS.
+
+Проект объединяет идеи и возможности:
+- **rea** — слоистая архитектура, единые контракты CLI/MCP, `Result`/Evidence-конверты, `setup` и `doctor`.
+- **cc-1c-skills** — Playwright-движок автоматизации веб-клиента (`runtime/web-engine/`), XML-спецификации (`docs/specs/`), хуки (`hooks/`), формат `.v8-project.json` и Agent Skills.
+- **vanessa-runner** — единые операции с ИБ/конфигурацией/расширениями/EPF, поддержка `autumn-properties.json` и `VRUNNER_*`, HTTP MCP-клиент для Vanessa Automation.
+- **vanessa-automation** — мост ко всем 44 живым MCP-инструментам (формы, таблицы, диалоги, TestClient, логи), работа с Gherkin `.feature`.
+- **v8std** — встроенный офлайн-индекс диагностик АПК (`acc-diagnostics.json`) и источников (`diagnostic-sources.json`).
+
+## Быстрый старт
+
+```bash
+npm install
+npm run build
+node ./bin/1ca.mjs doctor
+```
+
+### Подключение к AI-агентам (MCP + Skills)
+
+```bash
+# Зарегистрировать MCP-сервер (с автоматическим .bak бэкапом существующего конфига)
+node ./bin/1ca.mjs setup --agent claude-code --with-skills
+node ./bin/1ca.mjs setup --agent cursor --with-skills
+node ./bin/1ca.mjs setup --agent gemini --with-skills
+node ./bin/1ca.mjs setup --agent vscode
+node ./bin/1ca.mjs setup --agent opencode
+
+# Управление навыками (аналог switch.py на Node.js)
+node ./bin/1ca.mjs skills list
+node ./bin/1ca.mjs skills install claude-code --project-dir /path/to/1c-project
+node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-project
+```
+
+### Запуск MCP-сервера вручную
+
+```json
+{
+  "mcpServers": {
+    "1c-anything": {
+      "command": "node",
+      "args": ["/path/to/1C-Anything/bin/1ca.mjs", "mcp"]
+    }
+  }
+}
+```
+
+## Группы инструментов (51 инструмент MCP / CLI)
+
+| Группа | Инструменты | Описание |
+|--------|-------------|----------|
+| **platform** (15) | `env_doctor`, `config_info`, `db_list`, `db_create`, `db_dump_cf`, `db_load_cf`, `db_dump_xml`, `db_load_xml`, `db_dump_dt`, `db_load_dt`, `db_update`, `db_syntax_check`, `db_run`, `epf_build`, `epf_dump` | Автопоиск `1cv8`/`1cv8c`/`ibcmd`/`oscript`/`chromium`, работа с `.v8-project.json` и `autumn-properties.json`, операции ИБ и сборки |
+| **xml** (17) | `xml_validate`, `cf_info`, `cf_init`, `cf_validate`, `cfe_init`, `cfe_scan`, `epf_init`, `erf_init`, `epf_validate`, `meta_types`, `meta_info`, `meta_validate`, `form_info`, `form_validate`, `role_info`, `skd_info`, `subsystem_info` | Чистый Node.js парсинг, генерация (UTF-8 BOM + CRLF) и валидация XML 1С без Python/PowerShell |
+| **web** (8) | `web_start`, `web_status`, `web_sessions`, `web_stop`, `web_shot`, `web_exec`, `web_run`, `web_form_action` | Автоматизация веб-клиента 1С через Playwright (открытие форм, заполнение полей, клики, таблицы, скриншоты, параллельные сессии) |
+| **vanessa** (8) | `va_list_tools`, `va_start`, `va_status`, `va_run_feature`, `va_stop`, `va_call_tool`, `gherkin_parse`, `gherkin_generate` | Мост к живому MCP-серверу Vanessa Automation (`/TESTMANAGER`, 44 инструмента), парсер и генератор Gherkin `.feature` |
+| **standards** (3) | `standards_search`, `standards_get_diagnostic`, `standards_sources` | Локальный поиск по базе АПК / v8std / BSLLS / EDT |
+
+### MCP Prompts
+- `1c_develop_feature` — сквозной сценарий разработки, валидации, загрузки и проверки доработки.
+- `1c_test_in_web` — тестирование сценария в веб-клиенте 1С со скриншотом-доказательством.
+- `1c_review_standards` — аудит конфигурации/расширения по стандартам v8std/АПК.
+
+## CLI примеры
+
+```bash
+1ca tools
+1ca doctor
+1ca standards search "запрос в цикле"
+1ca xml cf-init ./build/cfg MyApp
+1ca xml form-validate ./src/Catalogs/Items/Forms/ItemForm
+1ca va parse ./features/login.feature
+1ca web start http://localhost:8081/dev --session=dev
+1ca call web_form_action --input '{"session":"dev","link":"Справочник.Номенклатура","click":"Создать"}'
+```
+
+## Структура репозитория
+
+```
+bin/1ca.mjs                  # Исполняемая точка входа CLI и MCP
+src/
+├── domain/                  # Result, ToolError, ToolEnvelope, конфиг ИБ
+├── contracts/               # 51 Zod-контракт инструментов (единый источник для CLI и MCP)
+├── providers/
+│   ├── platform/            # Автопоиск бинарников, загрузчик конфигов, runner, 1cv8 CLI
+│   ├── xml/                 # Чистый Node.js парсер/генератор/валидатор XML 1С
+│   ├── web/                 # Обёртка над Playwright-движком веб-клиента
+│   ├── vanessa/             # HTTP Streamable MCP-клиент Vanessa Automation и Gherkin
+│   └── standards/           # Локальный поисковый индекс v8std/АПК/BSLLS
+├── application/setup.ts     # Регистрация MCP и установщик навыков с манифестом
+├── server/index.ts          # MCP-сервер (stdio) + Prompts
+└── cli/index.ts             # Унифицированный CLI (commander)
+runtime/web-engine/          # Движок автоматизации веб-клиента 1С (Playwright Core)
+data/standards/              # Индекс диагностик АПК и BSLLS (из v8std)
+skills/                      # Единые Agent Skills (SKILL.md)
+hooks/                       # Хуки support-guard и skill-suggester (Node.js)
+docs/specs/                  # Спецификации XML/DSL/Web-форматов 1С
+tests/                       # Автотесты (node:test)
+```
+
+## Проверки и тесты
+
+```bash
+npm run typecheck
+npm run build
+npm run test:src
+```
+
+## Лицензия
+
+GPL-3.0-or-later (см. [LICENSE](LICENSE)). Сторонние компоненты и спецификации сохраняют лицензии своих авторов (`cc-1c-skills`, `vanessa-runner`, `vanessa-automation`, `v8std`, `rea`).
