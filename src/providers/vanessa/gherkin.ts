@@ -6,6 +6,8 @@ export interface GherkinStep {
   readonly line: number;
   readonly keyword: string;
   readonly text: string;
+  /** Data table under the step: rows of unquoted cells, header first. */
+  readonly table?: readonly (readonly string[])[];
 }
 
 export interface GherkinScenario {
@@ -23,11 +25,42 @@ export interface ParsedFeature {
   readonly background?: readonly GherkinStep[];
   readonly scenarios: readonly GherkinScenario[];
   readonly lineCount: number;
+  /** Non-empty lines inside scenarios that are not valid steps. Runners must not ignore them silently. */
+  readonly unparsed?: readonly { readonly line: number; readonly text: string }[];
+}
+
+function parseTableRow(line: string): string[] {
+  return line
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim().replace(/^(['"])(.*)\1$/, '$2'));
+}
+
+function substitute(text: string, values: Record<string, string>): string {
+  return text.replace(/<([^<>]+)>/g, (whole, name: string) => values[name.trim()] ?? whole);
+}
+
+function expandOutline(scenario: GherkinScenario, examples: readonly (readonly string[])[]): GherkinScenario[] {
+  const [header, ...rows] = examples;
+  return rows.map((row, idx) => {
+    const values = Object.fromEntries(header.map((name, col) => [name, row[col] ?? '']));
+    return {
+      ...scenario,
+      name: `${substitute(scenario.name, values)} #${idx + 1}`,
+      steps: scenario.steps.map((step) => ({
+        ...step,
+        text: substitute(step.text, values),
+        ...(step.table ? { table: step.table.map((cells) => cells.map((cell) => substitute(cell, values))) } : {}),
+      })),
+    };
+  });
 }
 
 const FEATURE_RE = /^(?:Функционал|Функция|Feature)\s*:\s*(.*)$/i;
 const BACKGROUND_RE = /^(?:Контекст|Предыстория|Background)\s*:/i;
 const SCENARIO_RE = /^(?:Сценарий|Структура сценария|Scenario|Scenario Outline)\s*:\s*(.*)$/i;
+const EXAMPLES_RE = /^(?:Примеры|Examples)\s*:/i;
 const STEP_RE = /^(Дано|Когда|Тогда|И|Но|Допустим|К тому же|Также|Затем|Пусть|Если|Given|When|Then|And|But|\*)\s+(.*)$/i;
 const LANG_RE = /^#\s*language\s*:\s*([a-zA-Z-]+)\s*$/i;
 
@@ -41,6 +74,9 @@ export function parseGherkinText(content: string, filePath?: string): Result<Par
   let background: GherkinStep[] | undefined;
   const scenarios: GherkinScenario[] = [];
   let currentScenario: { line: number; name: string; tags: string[]; steps: GherkinStep[] } | null = null;
+  const examples = new Map<object, string[][]>();
+  const unparsed: { line: number; text: string }[] = [];
+  let tableTarget: string[][] | null = null;
 
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
@@ -50,6 +86,19 @@ export function parseGherkinText(content: string, filePath?: string): Result<Par
     if (trimmed.startsWith('#')) {
       const langMatch = trimmed.match(LANG_RE);
       if (langMatch) language = langMatch[1].toLowerCase();
+      continue;
+    }
+
+    if (trimmed.startsWith('|') && (currentScenario || inBackground)) {
+      if (tableTarget) tableTarget.push(parseTableRow(trimmed));
+      else unparsed.push({ line: lineNum, text: trimmed });
+      continue;
+    }
+    tableTarget = null;
+
+    if (currentScenario && EXAMPLES_RE.test(trimmed)) {
+      tableTarget = examples.get(currentScenario) ?? [];
+      examples.set(currentScenario, tableTarget);
       continue;
     }
 
@@ -93,27 +142,38 @@ export function parseGherkinText(content: string, filePath?: string): Result<Par
 
     const stepMatch = trimmed.match(STEP_RE);
     if (stepMatch) {
-      const step: GherkinStep = {
-        line: lineNum,
-        keyword: stepMatch[1],
-        text: stepMatch[2].trim(),
-      };
+      const table: string[][] = [];
+      const step = { line: lineNum, keyword: stepMatch[1], text: stepMatch[2].trim(), table };
+      tableTarget = table;
       if (inBackground && background) {
         background.push(step);
       } else if (currentScenario) {
         currentScenario.steps.push(step);
       }
+    } else if (inBackground || currentScenario) {
+      unparsed.push({ line: lineNum, text: trimmed });
     }
   }
+
+  const dropEmptyTable = (step: GherkinStep): GherkinStep => {
+    const { table, ...rest } = step;
+    return table?.length ? step : rest;
+  };
+  const expanded = scenarios.flatMap((scenario) => {
+    const clean = { ...scenario, steps: scenario.steps.map(dropEmptyTable) };
+    const rows = examples.get(scenario);
+    return rows && rows.length > 1 ? expandOutline(clean, rows) : [clean];
+  });
 
   return ok({
     language,
     tags: featureTags,
     name: featureName,
     ...(filePath ? { filePath } : {}),
-    ...(background ? { background } : {}),
-    scenarios,
+    ...(background ? { background: background.map(dropEmptyTable) } : {}),
+    scenarios: expanded,
     lineCount: lines.length,
+    ...(unparsed.length ? { unparsed } : {}),
   });
 }
 
