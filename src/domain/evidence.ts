@@ -6,6 +6,7 @@ export type ObservationSource =
   | 'vanessa-mcp'
   | 'vanessa-cli'
   | 'gherkin-parser'
+  | 'testclient'
   | 'standards-index'
   | 'config-loader'
   | 'filesystem';

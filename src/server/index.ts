@@ -19,7 +19,7 @@ export function createMcpServer(): McpServer {
         annotations: {
           readOnlyHint: tool.readOnly,
           destructiveHint: tool.destructive ?? false,
-          openWorldHint: tool.family === 'web' || tool.family === 'vanessa' || tool.family === 'platform',
+          openWorldHint: tool.family === 'web' || tool.family === 'vanessa' || tool.family === 'testclient' || tool.family === 'platform',
         },
       },
       async (args: Record<string, unknown>) => {
@@ -61,7 +61,7 @@ export function createMcpServer(): McpServer {
               '3. Check relevant 1C standards via standards_search.',
               '4. Apply changes, validate XML (xml_validate / form_validate / meta_validate / epf_validate).',
               '5. Load into infobase (db_load_xml / epf_build), update DB (db_update), run db_syntax_check.',
-              '6. Verify in live UI via web_form_action/web_exec or va_start/va_run_feature.',
+              '6. Verify in live UI via web_form_action/web_exec or tc_run_scenario/tc_run_feature (TestManager + TestClient) or va_start/va_run_feature.',
             ].join('\n'),
           },
         },

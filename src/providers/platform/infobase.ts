@@ -203,6 +203,7 @@ export async function runEnterprise(
     readonly detach?: boolean;
     readonly thinClient?: boolean;
     readonly url?: string;
+    readonly signal?: AbortSignal;
   },
 ): Promise<Result<RunCommandResult>> {
   const binKind = options.thinClient === false ? 'designer' : 'thinClient';
@@ -231,6 +232,7 @@ export async function runEnterprise(
     timeoutMs: options.timeoutMs,
     detach: options.detach,
     logFile,
+    signal: options.signal,
   });
 }
 

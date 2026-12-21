@@ -25,6 +25,7 @@ test('xml: cfInit writes UTF-8 BOM + CRLF and passes cfInfo/cfValidate', () => {
     const raw = readFileSync(initRes.value.configPath, 'utf8');
     assert.equal(raw.charCodeAt(0), 0xfeff, 'Configuration.xml should start with UTF-8 BOM');
     assert.ok(raw.includes('\r\n'), 'Configuration.xml should use CRLF line endings');
+    assert.equal(raw.match(/<xr:ClassId>/g)?.length, 7, '1C refuses to load a configuration without all 7 nodes');
 
     const infoRes = cfInfo(dir);
     assert.equal(infoRes.ok, true);

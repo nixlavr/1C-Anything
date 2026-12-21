@@ -10,6 +10,8 @@ export interface RunCommandOptions {
   readonly timeoutMs?: number;
   readonly detach?: boolean;
   readonly logFile?: string;
+  /** Aborting terminates the process; the promise resolves with TIMEOUT and the abort reason. */
+  readonly signal?: AbortSignal;
 }
 
 export interface RunCommandResult {
@@ -100,26 +102,29 @@ export function runProcess(
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
+    const terminate = (message: string) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try {
+        child.kill('SIGTERM');
+        setTimeout(() => child.kill('SIGKILL'), 2000).unref();
+      } catch {
+        // ignore cleanup errors
+      }
+      const logOutput = readLogSafely(options.logFile);
+      resolve(
+        err('TIMEOUT', message, {
+          details: { args: safeArgs, stdout, stderr, logOutput },
+          remediation: 'Increase timeoutMs or inspect the 1C log output.',
+        }),
+      );
+    };
     const timer =
       timeoutMs > 0
-        ? setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            try {
-              child.kill('SIGTERM');
-              setTimeout(() => child.kill('SIGKILL'), 2000).unref();
-            } catch {
-              // ignore cleanup errors
-            }
-            const logOutput = readLogSafely(options.logFile);
-            resolve(
-              err('TIMEOUT', `Process timed out after ${timeoutMs}ms: ${command}`, {
-                details: { args: safeArgs, stdout, stderr, logOutput },
-                remediation: 'Increase timeoutMs or inspect the 1C log output.',
-              }),
-            );
-          }, timeoutMs)
+        ? setTimeout(() => terminate(`Process timed out after ${timeoutMs}ms: ${command}`), timeoutMs)
         : undefined;
+    options.signal?.addEventListener('abort', () => terminate(String(options.signal?.reason)), { once: true });
 
     child.stdout?.on('data', (chunk) => {
       stdout += String(chunk);

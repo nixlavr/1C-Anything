@@ -30,6 +30,16 @@ import {
   searchStandards,
 } from '../providers/standards/index.js';
 import {
+  SUPPORTED_STEP_PHRASES,
+  TEST_ACTIONS,
+  featureToPlan,
+  listTestClients,
+  normalizePlan,
+  runTestPlan,
+  startTestClient,
+  stopTestClient,
+} from '../providers/testclient/index.js';
+import {
   VANESSA_KNOWN_MCP_TOOLS,
   callVanessaMcpTool,
   generateFeature,
@@ -68,7 +78,7 @@ import {
   validateXmlWellFormed,
 } from '../providers/xml/index.js';
 
-export type ToolFamily = 'platform' | 'xml' | 'web' | 'vanessa' | 'standards';
+export type ToolFamily = 'platform' | 'xml' | 'web' | 'vanessa' | 'testclient' | 'standards';
 
 export interface ToolDefinition<TShape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;
@@ -132,6 +142,15 @@ function resolveDbOptions(input: {
     },
   });
 }
+
+const testRunFields = {
+  ...dbTargetFields,
+  port: z.number().int().min(1024).max(65535).optional().describe('TestClient port (default: first free port, or the only running client)'),
+  startClient: z.boolean().optional().describe('Start a dedicated TestClient (default true). false attaches to a client started by tc_start'),
+  stopClient: z.boolean().optional().describe('Stop the TestClient afterwards (default: only if it was started by this call)'),
+};
+
+const testStepSchema = z.looseObject({ action: z.string().describe('Action name, see tc_steps') });
 
 function resolveVanessaEndpoint(input: { host?: string; port?: number; timeoutMs?: number; projectDir?: string }) {
   const cfgRes = loadProjectConfig(input.projectDir ?? process.cwd());
@@ -930,6 +949,137 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     },
     async run(input) {
       return ok({ content: generateFeature(input) });
+    },
+  }),
+
+  defineTool({
+    name: 'tc_steps',
+    family: 'testclient',
+    description: 'List JSON actions for tc_run_scenario and Gherkin phrases for tc_run_feature.',
+    source: 'testclient',
+    readOnly: true,
+    inputShape: {},
+    async run() {
+      return ok({ actions: TEST_ACTIONS, phrases: SUPPORTED_STEP_PHRASES });
+    },
+  }),
+  defineTool({
+    name: 'tc_start',
+    family: 'testclient',
+    description: 'Start a 1C thin client in /TESTCLIENT mode and wait until it listens. Keep it running to drive the UI step by step.',
+    source: 'testclient',
+    readOnly: false,
+    inputShape: { ...dbTargetFields, port: testRunFields.port },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      const { timeoutMs, ...opts } = r.value.opts;
+      return startTestClient({ ...opts, port: input.port, readyTimeoutMs: timeoutMs });
+    },
+  }),
+  defineTool({
+    name: 'tc_status',
+    family: 'testclient',
+    description: 'List running TestClients started by 1c-anything (port, pid, infobase).',
+    source: 'testclient',
+    readOnly: true,
+    inputShape: {},
+    async run() {
+      return ok({ clients: listTestClients() });
+    },
+  }),
+  defineTool({
+    name: 'tc_stop',
+    family: 'testclient',
+    description: 'Stop a TestClient started by 1c-anything, by port.',
+    source: 'testclient',
+    readOnly: false,
+    inputShape: { port: z.number().int().min(1024).max(65535) },
+    async run(input) {
+      return stopTestClient(input.port);
+    },
+  }),
+  defineTool({
+    name: 'tc_inspect',
+    family: 'testclient',
+    description: 'Describe the current form of a running TestClient: element names, titles, values, open forms, user messages. Optionally open a navigation link first.',
+    source: 'testclient',
+    readOnly: false,
+    inputShape: {
+      ...dbTargetFields,
+      port: testRunFields.port,
+      link: z.string().optional().describe('Navigation link to open first, e.g. e1cib/list/Документ.Имя'),
+      title: z.string().optional().describe('Form title to wait for and inspect'),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      const plan = normalizePlan({
+        steps: [
+          ...(input.link ? [{ action: 'openLink', link: input.link }] : []),
+          ...(input.title ? [{ action: 'waitForm', title: input.title }] : []),
+          { action: 'inspectForm' },
+        ],
+      });
+      if (!plan.ok) return plan;
+      const res = await runTestPlan({ ...r.value.opts, plan: plan.value, port: input.port, startClient: false });
+      return res.ok ? ok(res.value.report.scenarios[0]?.steps.at(-1)?.data) : res;
+    },
+  }),
+  defineTool({
+    name: 'tc_run_scenario',
+    family: 'testclient',
+    description: 'Run UI steps (open forms, fill fields and tables, click, assert) via native 1C TestManager → TestClient. No Vanessa needed. See tc_steps for actions.',
+    source: 'testclient',
+    readOnly: false,
+    destructive: true,
+    inputShape: {
+      ...testRunFields,
+      steps: z.array(testStepSchema).optional().describe('Steps of a single scenario'),
+      scenarios: z.array(z.object({ name: z.string().optional(), steps: z.array(testStepSchema) })).optional(),
+    },
+    async run(input) {
+      const plan = normalizePlan(input);
+      if (!plan.ok) return plan;
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return runTestPlan({
+        ...r.value.opts,
+        plan: plan.value,
+        port: input.port,
+        startClient: input.startClient,
+        stopClient: input.stopClient,
+      });
+    },
+  }),
+  defineTool({
+    name: 'tc_run_feature',
+    family: 'testclient',
+    description: 'Run a Vanessa-style Russian .feature file via native 1C TestManager → TestClient. Unsupported steps are reported before anything is launched.',
+    source: 'testclient',
+    readOnly: false,
+    destructive: true,
+    inputShape: {
+      ...testRunFields,
+      featurePath: z.string(),
+      scenario: z.string().optional().describe('Run only the scenario with this name'),
+      dryRun: z.boolean().optional().describe('Only map steps to actions, do not launch 1C'),
+    },
+    async run(input) {
+      const feature = parseFeatureFile(input.featurePath);
+      if (!feature.ok) return feature;
+      const plan = featureToPlan(feature.value, { scenario: input.scenario });
+      if (!plan.ok) return plan;
+      if (input.dryRun) return ok({ plan: plan.value });
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return runTestPlan({
+        ...r.value.opts,
+        plan: plan.value,
+        port: input.port,
+        startClient: input.startClient,
+        stopClient: input.stopClient,
+      });
     },
   }),
 

@@ -45,7 +45,7 @@ program
 program
   .command('tools')
   .description('List all unified MCP/CLI tools')
-  .option('--family <family>', 'Filter by family (platform, xml, web, vanessa, standards)')
+  .option('--family <family>', 'Filter by family (platform, xml, web, vanessa, testclient, standards)')
   .option('--json', 'Output as JSON')
   .action((opts) => {
     const items = opts.family ? TOOL_REGISTRY.filter((t) => t.family === opts.family) : TOOL_REGISTRY;
@@ -219,6 +219,55 @@ vaCmd.command('tools').action(async () => runAndPrint('va_list_tools', {}));
 vaCmd.command('status').option('--port <port>').action(async (opts) => runAndPrint('va_status', { port: opts.port ? Number(opts.port) : undefined }));
 vaCmd.command('run <featurePath>').option('--scenario <scenario>').option('--port <port>').action(async (featurePath, opts) => runAndPrint('va_run_feature', { featurePath, scenario: opts.scenario, port: opts.port ? Number(opts.port) : undefined }));
 vaCmd.command('parse <filePath>').action(async (filePath) => runAndPrint('gherkin_parse', { filePath }));
+
+const tcCmd = program.command('tc').description('Native TestManager → TestClient UI testing (no Vanessa required)');
+const toPort = (value: unknown) => (value === undefined ? undefined : Number(value));
+tcCmd.command('steps').description('List supported actions and Gherkin phrases').action(async () => runAndPrint('tc_steps', {}));
+tcCmd
+  .command('start')
+  .option('--db <dbId>')
+  .option('--connection <ibConnection>')
+  .option('--port <port>')
+  .action(async (opts) => runAndPrint('tc_start', { dbId: opts.db, ibConnection: opts.connection, port: toPort(opts.port) }));
+tcCmd.command('status').action(async () => runAndPrint('tc_status', {}));
+tcCmd.command('stop <port>').action(async (port) => runAndPrint('tc_stop', { port: Number(port) }));
+tcCmd
+  .command('inspect')
+  .description('Describe the current form of a running TestClient')
+  .option('--db <dbId>')
+  .option('--connection <ibConnection>')
+  .option('--port <port>')
+  .option('--link <link>', 'Navigation link to open first')
+  .option('--title <title>', 'Form title to wait for')
+  .action(async (opts) =>
+    runAndPrint('tc_inspect', {
+      dbId: opts.db,
+      ibConnection: opts.connection,
+      port: toPort(opts.port),
+      link: opts.link,
+      title: opts.title,
+    }),
+  );
+tcCmd
+  .command('run <featurePath>')
+  .description('Run a .feature file')
+  .option('--db <dbId>')
+  .option('--connection <ibConnection>')
+  .option('--scenario <scenario>')
+  .option('--port <port>')
+  .option('--attach', 'Use an already running TestClient')
+  .option('--dry-run', 'Only check that every step is supported')
+  .action(async (featurePath, opts) =>
+    runAndPrint('tc_run_feature', {
+      featurePath,
+      dbId: opts.db,
+      ibConnection: opts.connection,
+      scenario: opts.scenario,
+      port: toPort(opts.port),
+      startClient: !opts.attach,
+      dryRun: opts.dryRun,
+    }),
+  );
 
 program.parseAsync(process.argv).catch((error) => {
   console.error(error instanceof Error ? error.message : String(error));
