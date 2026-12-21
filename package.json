@@ -1,0 +1,66 @@
+{
+  "name": "1c-anything",
+  "version": "0.1.0",
+  "description": "Unified AI-powered Node.js toolkit for 1C:Enterprise — MCP server, CLI, Agent Skills, XML toolkit, Vanessa Automation bridge, web client automation, and v8std standards.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "bin": {
+    "1c-anything": "./bin/1ca.mjs",
+    "1ca": "./bin/1ca.mjs"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./server": "./dist/server/index.js",
+    "./contracts": "./dist/contracts/index.js",
+    "./domain": "./dist/domain/index.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "data",
+    "hooks",
+    "skills",
+    "mcp.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node --import tsx src/cli/index.ts",
+    "mcp": "node ./bin/1ca.mjs mcp",
+    "test": "node --test dist/tests/*.test.js",
+    "test:src": "node --import tsx --test tests/*.test.ts",
+    "check": "npm run typecheck && npm run build && npm run test:src",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "commander": "^14.0.0",
+    "fast-xml-parser": "^5.12.1",
+    "playwright-core": "^1.66.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  },
+  "keywords": [
+    "1c",
+    "1c-enterprise",
+    "bsl",
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "agent-skills",
+    "vanessa-automation",
+    "vanessa-runner",
+    "v8std",
+    "playwright",
+    "cli"
+  ]
+}
