@@ -1,0 +1,1023 @@
+import { z } from 'zod';
+import {
+  type ObservationSource,
+  type Result,
+  type ToolEnvelope,
+  err,
+  makeEnvelope,
+  ok,
+} from '../domain/index.js';
+import {
+  buildEpf,
+  createInfobase,
+  discoverEnvironment,
+  dumpCf,
+  dumpDt,
+  dumpEpf,
+  dumpXml,
+  loadCf,
+  loadDt,
+  loadProjectConfig,
+  loadXml,
+  resolveDatabase,
+  runEnterprise,
+  syntaxCheck,
+  updateDb,
+} from '../providers/platform/index.js';
+import {
+  getDiagnosticByCode,
+  listStandardsSources,
+  searchStandards,
+} from '../providers/standards/index.js';
+import {
+  VANESSA_KNOWN_MCP_TOOLS,
+  callVanessaMcpTool,
+  generateFeature,
+  getVanessaStatus,
+  parseFeatureFile,
+  runVanessaFeature,
+  startVanessaSession,
+  stopVanessaScenario,
+} from '../providers/vanessa/index.js';
+import {
+  webExecInline,
+  webListSessions,
+  webOpenAndFill,
+  webRunScript,
+  webScreenshot,
+  webSessionStatus,
+  webStartSession,
+  webStopSession,
+} from '../providers/web/index.js';
+import {
+  METADATA_OBJECT_TYPES,
+  cfInfo,
+  cfInit,
+  cfValidate,
+  cfeInit,
+  cfeScanInterceptors,
+  formInfo,
+  formValidate,
+  initExternalObject,
+  metaInfo,
+  metaValidate,
+  roleInfo,
+  skdInfo,
+  subsystemInfo,
+  validateExternalObject,
+  validateXmlWellFormed,
+} from '../providers/xml/index.js';
+
+export type ToolFamily = 'platform' | 'xml' | 'web' | 'vanessa' | 'standards';
+
+export interface ToolDefinition<TShape extends z.ZodRawShape = z.ZodRawShape> {
+  readonly name: string;
+  readonly family: ToolFamily;
+  readonly description: string;
+  readonly source: ObservationSource;
+  readonly readOnly: boolean;
+  readonly destructive?: boolean;
+  readonly inputShape: TShape;
+  readonly run: (input: z.infer<z.ZodObject<TShape>>) => Promise<Result<unknown>>;
+}
+
+function defineTool<TShape extends z.ZodRawShape>(def: ToolDefinition<TShape>): ToolDefinition<any> {
+  return def;
+}
+
+const dbTargetFields = {
+  dbId: z.string().optional().describe('Database id or alias from .v8-project.json / autumn-properties.json'),
+  ibConnection: z.string().optional().describe('Explicit 1C connection string (/F"..." or /S"server\\ref")'),
+  user: z.string().optional().describe('1C infobase user name'),
+  password: z.string().optional().describe('1C infobase password or secret://env/VAR'),
+  projectDir: z.string().optional().describe('Project root directory for config lookup'),
+  timeoutMs: z.number().int().positive().optional().describe('Operation timeout in milliseconds'),
+};
+
+function resolveDbOptions(input: {
+  dbId?: string;
+  ibConnection?: string;
+  user?: string;
+  password?: string;
+  projectDir?: string;
+  timeoutMs?: number;
+}) {
+  const cfgRes = loadProjectConfig(input.projectDir ?? process.cwd());
+  if (!cfgRes.ok) return cfgRes;
+  const cfg = cfgRes.value;
+  if (input.ibConnection) {
+    return ok({
+      cfg,
+      opts: {
+        db: undefined,
+        ibConnection: input.ibConnection,
+        user: input.user,
+        password: input.password,
+        v8path: cfg.v8path,
+        timeoutMs: input.timeoutMs,
+      },
+    });
+  }
+  const dbRes = resolveDatabase(cfg, input.dbId);
+  if (!dbRes.ok) return dbRes;
+  return ok({
+    cfg,
+    opts: {
+      db: dbRes.value,
+      ibConnection: undefined,
+      user: input.user,
+      password: input.password,
+      v8path: dbRes.value.v8path ?? cfg.v8path,
+      timeoutMs: input.timeoutMs,
+    },
+  });
+}
+
+function resolveVanessaEndpoint(input: { host?: string; port?: number; timeoutMs?: number; projectDir?: string }) {
+  const cfgRes = loadProjectConfig(input.projectDir ?? process.cwd());
+  const cfgVanessa = cfgRes.ok ? cfgRes.value.vanessa : undefined;
+  return {
+    host: input.host ?? cfgVanessa?.host ?? '127.0.0.1',
+    port: input.port ?? cfgVanessa?.port ?? 8765,
+    timeoutMs: input.timeoutMs,
+  };
+}
+
+export const TOOL_REGISTRY: readonly ToolDefinition[] = [
+  defineTool({
+    name: 'env_doctor',
+    family: 'platform',
+    description: 'Inspect local 1C environment: 1cv8, 1cv8c, ibcmd, oscript, chromium, firefox, ffmpeg, Node.js, and project config.',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: {
+      projectDir: z.string().optional().describe('Project directory to inspect for config'),
+    },
+    async run(input) {
+      const cfgRes = loadProjectConfig(input.projectDir ?? process.cwd());
+      const v8path = cfgRes.ok ? cfgRes.value.v8path : undefined;
+      const env = discoverEnvironment(v8path);
+      const standards = listStandardsSources();
+      return ok({
+        environment: env,
+        projectConfig: cfgRes.ok
+          ? {
+              format: cfgRes.value.format,
+              sourceFile: cfgRes.value.sourceFile,
+              databaseCount: cfgRes.value.databases.length,
+              defaultDatabase: cfgRes.value.defaultDatabase,
+            }
+          : { error: cfgRes.error.message },
+        standards: standards.ok ? standards.value : { error: standards.error.message },
+      });
+    },
+  }),
+  defineTool({
+    name: 'config_info',
+    family: 'platform',
+    description: 'Load and inspect unified project configuration (.v8-project.json or autumn-properties.json).',
+    source: 'config-loader',
+    readOnly: true,
+    inputShape: {
+      projectDir: z.string().optional().describe('Directory to search upwards from'),
+    },
+    async run(input) {
+      const res = loadProjectConfig(input.projectDir ?? process.cwd());
+      if (!res.ok) return res;
+      return ok({
+        ...res.value,
+        databases: res.value.databases.map((d) => ({ ...d, password: d.password ? '***' : undefined })),
+      });
+    },
+  }),
+  defineTool({
+    name: 'db_list',
+    family: 'platform',
+    description: 'List configured 1C infobases from project configuration.',
+    source: 'config-loader',
+    readOnly: true,
+    inputShape: {
+      projectDir: z.string().optional(),
+    },
+    async run(input) {
+      const res = loadProjectConfig(input.projectDir ?? process.cwd());
+      if (!res.ok) return res;
+      return ok({
+        sourceFile: res.value.sourceFile,
+        defaultDatabase: res.value.defaultDatabase,
+        databases: res.value.databases.map((d) => ({
+          id: d.id,
+          name: d.name,
+          type: d.type,
+          path: d.path,
+          server: d.server,
+          ref: d.ref,
+          aliases: d.aliases,
+          configSrc: d.configSrc,
+          webUrl: d.webUrl,
+          user: d.user,
+        })),
+      });
+    },
+  }),
+  defineTool({
+    name: 'db_create',
+    family: 'platform',
+    description: 'Create a new file-based 1C infobase (CREATEINFOBASE), optionally from a .cf/.dt template.',
+    source: 'platform-cli',
+    readOnly: false,
+    inputShape: {
+      path: z.string().describe('Target directory for the new file infobase'),
+      useTemplate: z.string().optional().describe('Optional path to .cf or .dt template'),
+      v8path: z.string().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      return createInfobase(input);
+    },
+  }),
+  defineTool({
+    name: 'db_dump_cf',
+    family: 'platform',
+    description: 'Dump 1C infobase configuration to a .cf file.',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: { ...dbTargetFields, outputPath: z.string() },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return dumpCf({ ...r.value.opts, outputPath: input.outputPath });
+    },
+  }),
+  defineTool({
+    name: 'db_load_cf',
+    family: 'platform',
+    description: 'Load a .cf configuration file into a 1C infobase.',
+    source: 'platform-cli',
+    readOnly: false,
+    destructive: true,
+    inputShape: { ...dbTargetFields, inputPath: z.string(), updateDb: z.boolean().optional() },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return loadCf({ ...r.value.opts, inputPath: input.inputPath, updateDb: input.updateDb });
+    },
+  }),
+  defineTool({
+    name: 'db_dump_xml',
+    family: 'platform',
+    description: 'Dump 1C configuration or extension to XML source files (/DumpConfigToFiles).',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: {
+      ...dbTargetFields,
+      outputDir: z.string(),
+      extension: z.string().optional(),
+      format: z.enum(['Hierarchical', 'Plain']).optional(),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return dumpXml({ ...r.value.opts, outputDir: input.outputDir, extension: input.extension, format: input.format });
+    },
+  }),
+  defineTool({
+    name: 'db_load_xml',
+    family: 'platform',
+    description: 'Load 1C configuration or extension from XML source files (/LoadConfigFromFiles).',
+    source: 'platform-cli',
+    readOnly: false,
+    destructive: true,
+    inputShape: {
+      ...dbTargetFields,
+      inputDir: z.string(),
+      extension: z.string().optional(),
+      updateDb: z.boolean().optional(),
+      partial: z.boolean().optional(),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return loadXml({
+        ...r.value.opts,
+        inputDir: input.inputDir,
+        extension: input.extension,
+        updateDb: input.updateDb,
+        partial: input.partial,
+      });
+    },
+  }),
+  defineTool({
+    name: 'db_dump_dt',
+    family: 'platform',
+    description: 'Export a 1C infobase backup to a .dt file (/DumpIB).',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: { ...dbTargetFields, outputPath: z.string() },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return dumpDt({ ...r.value.opts, outputPath: input.outputPath });
+    },
+  }),
+  defineTool({
+    name: 'db_load_dt',
+    family: 'platform',
+    description: 'Restore a 1C infobase from a .dt backup (/RestoreIB).',
+    source: 'platform-cli',
+    readOnly: false,
+    destructive: true,
+    inputShape: { ...dbTargetFields, inputPath: z.string() },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return loadDt({ ...r.value.opts, inputPath: input.inputPath });
+    },
+  }),
+  defineTool({
+    name: 'db_update',
+    family: 'platform',
+    description: 'Update the 1C database configuration (/UpdateDBCfg).',
+    source: 'platform-cli',
+    readOnly: false,
+    inputShape: {
+      ...dbTargetFields,
+      extension: z.string().optional(),
+      dynamic: z.boolean().optional(),
+      warningsAsErrors: z.boolean().optional(),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return updateDb({
+        ...r.value.opts,
+        extension: input.extension,
+        dynamic: input.dynamic,
+        warningsAsErrors: input.warningsAsErrors,
+      });
+    },
+  }),
+  defineTool({
+    name: 'db_syntax_check',
+    family: 'platform',
+    description: 'Run 1C Designer configuration/module syntax check (/CheckConfig).',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: {
+      ...dbTargetFields,
+      extension: z.string().optional(),
+      mode: z.array(z.string()).optional(),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return syntaxCheck({ ...r.value.opts, extension: input.extension, mode: input.mode });
+    },
+  }),
+  defineTool({
+    name: 'db_run',
+    family: 'platform',
+    description: 'Launch 1C:Enterprise client against an infobase (optionally with /Execute, /C, /URL, /TESTMANAGER, /TESTCLIENT).',
+    source: 'platform-cli',
+    readOnly: false,
+    inputShape: {
+      ...dbTargetFields,
+      execute: z.string().optional(),
+      params: z.string().optional(),
+      url: z.string().optional(),
+      testManager: z.boolean().optional(),
+      testClient: z.boolean().optional(),
+      testClientPort: z.number().int().positive().optional(),
+      detach: z.boolean().optional(),
+      thinClient: z.boolean().optional(),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return runEnterprise({
+        ...r.value.opts,
+        execute: input.execute,
+        params: input.params,
+        url: input.url,
+        testManager: input.testManager,
+        testClient: input.testClient,
+        testClientPort: input.testClientPort,
+        detach: input.detach ?? true,
+        thinClient: input.thinClient,
+      });
+    },
+  }),
+  defineTool({
+    name: 'epf_build',
+    family: 'platform',
+    description: 'Build an external data processor (.epf) or report (.erf) from XML sources using 1C Designer.',
+    source: 'platform-cli',
+    readOnly: false,
+    inputShape: { ...dbTargetFields, xmlPath: z.string(), outputPath: z.string() },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return buildEpf({ ...r.value.opts, xmlPath: input.xmlPath, outputPath: input.outputPath });
+    },
+  }),
+  defineTool({
+    name: 'epf_dump',
+    family: 'platform',
+    description: 'Decompile an external data processor (.epf) or report (.erf) into XML sources using 1C Designer.',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: {
+      ...dbTargetFields,
+      inputPath: z.string(),
+      outputXmlPath: z.string(),
+      format: z.enum(['Hierarchical', 'Plain']).optional(),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return dumpEpf({
+        ...r.value.opts,
+        inputPath: input.inputPath,
+        outputXmlPath: input.outputXmlPath,
+        format: input.format,
+      });
+    },
+  }),
+
+  defineTool({
+    name: 'xml_validate',
+    family: 'xml',
+    description: 'Validate that a 1C XML file is well-formed UTF-8 XML.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { filePath: z.string() },
+    async run(input) {
+      return validateXmlWellFormed(input.filePath);
+    },
+  }),
+  defineTool({
+    name: 'cf_info',
+    family: 'xml',
+    description: 'Parse Configuration.xml and summarize properties, compatibility mode, extension flags, and child objects.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { path: z.string().describe('Path to configuration directory or Configuration.xml') },
+    async run(input) {
+      return cfInfo(input.path);
+    },
+  }),
+  defineTool({
+    name: 'cf_init',
+    family: 'xml',
+    description: 'Generate an empty 1C configuration XML scaffold (Configuration.xml, Languages, ManagedApplicationModule.bsl).',
+    source: 'xml-builder',
+    readOnly: false,
+    inputShape: {
+      outputDir: z.string(),
+      name: z.string(),
+      synonym: z.string().optional(),
+      version: z.string().optional(),
+      vendor: z.string().optional(),
+      compatibilityMode: z.string().optional(),
+      formatVersion: z.string().optional(),
+    },
+    async run(input) {
+      return cfInit(input);
+    },
+  }),
+  defineTool({
+    name: 'cf_validate',
+    family: 'xml',
+    description: 'Validate Configuration.xml structure and default language file presence.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { path: z.string() },
+    async run(input) {
+      return cfValidate(input.path);
+    },
+  }),
+  defineTool({
+    name: 'cfe_init',
+    family: 'xml',
+    description: 'Generate a 1C configuration extension (CFE) XML scaffold.',
+    source: 'xml-builder',
+    readOnly: false,
+    inputShape: {
+      outputDir: z.string(),
+      name: z.string(),
+      synonym: z.string().optional(),
+      namePrefix: z.string().optional(),
+      purpose: z.enum(['Customization', 'AddOn', 'Patch']).optional(),
+      compatibilityMode: z.string().optional(),
+      formatVersion: z.string().optional(),
+    },
+    async run(input) {
+      return cfeInit(input);
+    },
+  }),
+  defineTool({
+    name: 'cfe_scan',
+    family: 'xml',
+    description: 'Inspect a 1C configuration extension (CFE) and list all method interceptors (&Перед/&После/&Вместо/&ИзменениеИКонтроль).',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { path: z.string() },
+    async run(input) {
+      return cfeScanInterceptors(input.path);
+    },
+  }),
+  defineTool({
+    name: 'epf_init',
+    family: 'xml',
+    description: 'Scaffold a new external data processor (EPF) XML structure.',
+    source: 'xml-builder',
+    readOnly: false,
+    inputShape: {
+      outputDir: z.string(),
+      name: z.string(),
+      synonym: z.string().optional(),
+      formatVersion: z.string().optional(),
+    },
+    async run(input) {
+      return initExternalObject({ ...input, kind: 'epf' });
+    },
+  }),
+  defineTool({
+    name: 'erf_init',
+    family: 'xml',
+    description: 'Scaffold a new external report (ERF) XML structure.',
+    source: 'xml-builder',
+    readOnly: false,
+    inputShape: {
+      outputDir: z.string(),
+      name: z.string(),
+      synonym: z.string().optional(),
+      formatVersion: z.string().optional(),
+    },
+    async run(input) {
+      return initExternalObject({ ...input, kind: 'erf' });
+    },
+  }),
+  defineTool({
+    name: 'epf_validate',
+    family: 'xml',
+    description: 'Validate an EPF or ERF root XML file and its companion directory.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { xmlPath: z.string() },
+    async run(input) {
+      return validateExternalObject(input.xmlPath);
+    },
+  }),
+  defineTool({
+    name: 'meta_types',
+    family: 'xml',
+    description: 'List all 44 supported 1C metadata object types.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: {},
+    async run() {
+      return ok({ count: METADATA_OBJECT_TYPES.length, types: METADATA_OBJECT_TYPES });
+    },
+  }),
+  defineTool({
+    name: 'meta_info',
+    family: 'xml',
+    description: 'Parse any 1C metadata object XML (Catalog, Document, Register, Enum, etc.) and summarize fields, tabular sections, forms, commands.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { xmlPath: z.string() },
+    async run(input) {
+      return metaInfo(input.xmlPath);
+    },
+  }),
+  defineTool({
+    name: 'meta_validate',
+    family: 'xml',
+    description: 'Validate a 1C metadata object XML file (name, uuid, duplicate fields).',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { xmlPath: z.string() },
+    async run(input) {
+      return metaValidate(input.xmlPath);
+    },
+  }),
+  defineTool({
+    name: 'form_info',
+    family: 'xml',
+    description: 'Parse a managed 1C Form.xml and return its elements tree, attributes, commands, events, and handlers.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { path: z.string().describe('Path to form directory or Ext/Form.xml') },
+    async run(input) {
+      return formInfo(input.path);
+    },
+  }),
+  defineTool({
+    name: 'form_validate',
+    family: 'xml',
+    description: 'Validate a managed 1C Form.xml and verify referenced event/command handlers exist in Form/Module.bsl.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { path: z.string() },
+    async run(input) {
+      return formValidate(input.path);
+    },
+  }),
+  defineTool({
+    name: 'role_info',
+    family: 'xml',
+    description: 'Parse a 1C role Rights.xml and summarize object permissions and RLS usage.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { xmlPath: z.string() },
+    async run(input) {
+      return roleInfo(input.xmlPath);
+    },
+  }),
+  defineTool({
+    name: 'skd_info',
+    family: 'xml',
+    description: 'Parse a 1C DataCompositionSchema (SKD/DCS) XML and summarize datasets, queries, parameters, and variants.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { xmlPath: z.string() },
+    async run(input) {
+      return skdInfo(input.xmlPath);
+    },
+  }),
+  defineTool({
+    name: 'subsystem_info',
+    family: 'xml',
+    description: 'Parse a 1C Subsystem XML and return its content objects and child subsystems.',
+    source: 'xml-parser',
+    readOnly: true,
+    inputShape: { xmlPath: z.string() },
+    async run(input) {
+      return subsystemInfo(input.xmlPath);
+    },
+  }),
+
+  defineTool({
+    name: 'web_start',
+    family: 'web',
+    description: 'Start a Playwright browser session connected to a 1C web client URL.',
+    source: 'web-playwright',
+    readOnly: false,
+    inputShape: {
+      url: z.string().describe('Published 1C web client URL (e.g. http://localhost:8081/dev)'),
+      session: z.string().optional().describe('Optional session name for parallel runs'),
+      user: z.string().optional(),
+      password: z.string().optional(),
+      headless: z.boolean().optional(),
+    },
+    async run(input) {
+      return webStartSession(input);
+    },
+  }),
+  defineTool({
+    name: 'web_status',
+    family: 'web',
+    description: 'Check readiness/status of a running 1C web client session.',
+    source: 'web-playwright',
+    readOnly: true,
+    inputShape: { session: z.string().optional() },
+    async run(input) {
+      return webSessionStatus(input.session);
+    },
+  }),
+  defineTool({
+    name: 'web_sessions',
+    family: 'web',
+    description: 'List active 1C web client automation sessions.',
+    source: 'web-playwright',
+    readOnly: true,
+    inputShape: {},
+    async run() {
+      return webListSessions();
+    },
+  }),
+  defineTool({
+    name: 'web_stop',
+    family: 'web',
+    description: 'Logout and stop a running 1C web client automation session.',
+    source: 'web-playwright',
+    readOnly: false,
+    inputShape: { session: z.string().optional() },
+    async run(input) {
+      return webStopSession(input.session);
+    },
+  }),
+  defineTool({
+    name: 'web_shot',
+    family: 'web',
+    description: 'Take a PNG screenshot of a live 1C web client session.',
+    source: 'web-playwright',
+    readOnly: true,
+    inputShape: { outputPath: z.string(), session: z.string().optional() },
+    async run(input) {
+      return webScreenshot(input.outputPath, input.session);
+    },
+  }),
+  defineTool({
+    name: 'web_exec',
+    family: 'web',
+    description: 'Execute JavaScript using 1C web-test API globals (navigateSection, openCommand, navigateLink, fillFields, clickElement, getFormState, readTable, etc.) against a live session.',
+    source: 'web-playwright',
+    readOnly: false,
+    inputShape: {
+      code: z.string().describe('Async JS body using 1C web-test API helpers'),
+      session: z.string().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      return webExecInline(input);
+    },
+  }),
+  defineTool({
+    name: 'web_run',
+    family: 'web',
+    description: 'Autonomous one-shot web test: open 1C web client, run script file, close browser.',
+    source: 'web-playwright',
+    readOnly: false,
+    inputShape: {
+      url: z.string(),
+      scriptPath: z.string(),
+      user: z.string().optional(),
+      password: z.string().optional(),
+      timeoutMin: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      return webRunScript(input);
+    },
+  }),
+  defineTool({
+    name: 'web_form_action',
+    family: 'web',
+    description: 'High-level 1C web form interaction: navigate to a section/command or metadata link, fill fields, click a button, and return resulting form state.',
+    source: 'web-playwright',
+    readOnly: false,
+    inputShape: {
+      session: z.string().optional(),
+      section: z.string().optional().describe('Top-level section name (fuzzy match)'),
+      command: z.string().optional().describe('Command name in section panel'),
+      link: z.string().optional().describe('Direct metadata link (e.g. Документ.ЗаказКлиента)'),
+      fields: z.record(z.string(), z.unknown()).optional().describe('Map of field label to value to fill'),
+      click: z.string().optional().describe('Button/element caption to click after filling'),
+      readState: z.boolean().optional().describe('Read and return form state after action (default true)'),
+    },
+    async run(input) {
+      return webOpenAndFill({
+        session: input.session,
+        navigate: { section: input.section, command: input.command, link: input.link },
+        fields: input.fields,
+        click: input.click,
+        readState: input.readState,
+      });
+    },
+  }),
+
+  defineTool({
+    name: 'va_list_tools',
+    family: 'vanessa',
+    description: 'List the 44 live Vanessa Automation MCP tools accessible via va_call_tool (forms, tables, TestClient, OS windows, steps search, logs).',
+    source: 'vanessa-mcp',
+    readOnly: true,
+    inputShape: {},
+    async run() {
+      return ok({ count: VANESSA_KNOWN_MCP_TOOLS.length, tools: VANESSA_KNOWN_MCP_TOOLS });
+    },
+  }),
+  defineTool({
+    name: 'va_start',
+    family: 'vanessa',
+    description: 'Start a Vanessa Automation session in 1C TestManager mode with MCP HTTP server enabled (requires client_mcp extension).',
+    source: 'vanessa-mcp',
+    readOnly: false,
+    inputShape: {
+      ...dbTargetFields,
+      epfPath: z.string().optional().describe('Path to vanessa-automation-single.epf (defaults to config/VRUNNER_VANESSA_AUTOMATION_PATH)'),
+      settingsPath: z.string().optional().describe('Optional VBParams settings JSON path'),
+      host: z.string().optional(),
+      port: z.number().int().positive().optional(),
+      startTimeoutSec: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      const cfgRes = loadProjectConfig(input.projectDir ?? process.cwd());
+      const cfg = cfgRes.ok ? cfgRes.value : undefined;
+      const epfPath = input.epfPath ?? cfg?.vanessa?.epfPath;
+      if (!epfPath) {
+        return err('INVALID_INPUT', 'epfPath is required (or set vanessa.epfPath / VRUNNER_VANESSA_AUTOMATION_PATH).');
+      }
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return startVanessaSession({
+        epfPath,
+        db: r.value.opts.db,
+        ibConnection: r.value.opts.ibConnection,
+        user: r.value.opts.user,
+        password: r.value.opts.password,
+        v8path: r.value.opts.v8path,
+        settingsPath: input.settingsPath ?? cfg?.vanessa?.settingsPath,
+        host: input.host ?? cfg?.vanessa?.host,
+        port: input.port ?? cfg?.vanessa?.port,
+        startTimeoutSec: input.startTimeoutSec ?? cfg?.vanessa?.startTimeoutSec,
+      });
+    },
+  }),
+  defineTool({
+    name: 'va_status',
+    family: 'vanessa',
+    description: 'Get state and latest test results from a running Vanessa Automation MCP session.',
+    source: 'vanessa-mcp',
+    readOnly: true,
+    inputShape: {
+      runId: z.string().optional(),
+      host: z.string().optional(),
+      port: z.number().int().positive().optional(),
+      projectDir: z.string().optional(),
+    },
+    async run(input) {
+      return getVanessaStatus(resolveVanessaEndpoint(input), input.runId);
+    },
+  }),
+  defineTool({
+    name: 'va_run_feature',
+    family: 'vanessa',
+    description: 'Run a Gherkin .feature file (or a single scenario by name) in a running Vanessa Automation MCP session.',
+    source: 'vanessa-mcp',
+    readOnly: false,
+    inputShape: {
+      featurePath: z.string(),
+      scenario: z.string().optional(),
+      wait: z.boolean().optional(),
+      host: z.string().optional(),
+      port: z.number().int().positive().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+      projectDir: z.string().optional(),
+    },
+    async run(input) {
+      return runVanessaFeature(resolveVanessaEndpoint(input), {
+        featurePath: input.featurePath,
+        scenario: input.scenario,
+        wait: input.wait,
+        timeoutMs: input.timeoutMs,
+      });
+    },
+  }),
+  defineTool({
+    name: 'va_stop',
+    family: 'vanessa',
+    description: 'Stop scenario execution in a running Vanessa Automation MCP session.',
+    source: 'vanessa-mcp',
+    readOnly: false,
+    inputShape: {
+      host: z.string().optional(),
+      port: z.number().int().positive().optional(),
+      projectDir: z.string().optional(),
+    },
+    async run(input) {
+      return stopVanessaScenario(resolveVanessaEndpoint(input));
+    },
+  }),
+  defineTool({
+    name: 'va_call_tool',
+    family: 'vanessa',
+    description: 'Invoke any live Vanessa Automation MCP tool (e.g. get_form_analysis, execute_form_actions, manage_form_elements, get_table_data, find_form_elements, input_text_to_active_field).',
+    source: 'vanessa-mcp',
+    readOnly: false,
+    inputShape: {
+      toolName: z.string().describe('Vanessa MCP tool name (see va_list_tools)'),
+      arguments: z.record(z.string(), z.unknown()).optional(),
+      host: z.string().optional(),
+      port: z.number().int().positive().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+      projectDir: z.string().optional(),
+    },
+    async run(input) {
+      return callVanessaMcpTool(resolveVanessaEndpoint(input), input.toolName, input.arguments ?? {});
+    },
+  }),
+  defineTool({
+    name: 'gherkin_parse',
+    family: 'vanessa',
+    description: 'Parse a Russian or English Vanessa Automation .feature file into structured scenarios, tags, steps, and line numbers.',
+    source: 'gherkin-parser',
+    readOnly: true,
+    inputShape: { filePath: z.string() },
+    async run(input) {
+      return parseFeatureFile(input.filePath);
+    },
+  }),
+  defineTool({
+    name: 'gherkin_generate',
+    family: 'vanessa',
+    description: 'Generate a clean Russian or English Vanessa Automation .feature file text from structured scenarios.',
+    source: 'gherkin-parser',
+    readOnly: true,
+    inputShape: {
+      language: z.enum(['ru', 'en']).optional(),
+      name: z.string(),
+      tags: z.array(z.string()).optional(),
+      background: z.array(z.string()).optional(),
+      scenarios: z.array(
+        z.object({
+          name: z.string(),
+          tags: z.array(z.string()).optional(),
+          steps: z.array(z.string()),
+        }),
+      ),
+    },
+    async run(input) {
+      return ok({ content: generateFeature(input) });
+    },
+  }),
+
+  defineTool({
+    name: 'standards_search',
+    family: 'standards',
+    description: 'Search local 1C standards and diagnostics index (ACC / v8std / BSLLS / EDT codes) by keyword, rule, or code.',
+    source: 'standards-index',
+    readOnly: true,
+    inputShape: {
+      query: z.string(),
+      limit: z.number().int().positive().max(50).optional(),
+      severity: z.string().optional(),
+      family: z.string().optional(),
+    },
+    async run(input) {
+      return searchStandards(input.query, {
+        limit: input.limit,
+        severity: input.severity,
+        family: input.family,
+      });
+    },
+  }),
+  defineTool({
+    name: 'standards_get_diagnostic',
+    family: 'standards',
+    description: 'Look up exact details for an ACC, EDT, or BSLLS diagnostic code in the local v8std knowledge base.',
+    source: 'standards-index',
+    readOnly: true,
+    inputShape: { code: z.string() },
+    async run(input) {
+      return getDiagnosticByCode(input.code);
+    },
+  }),
+  defineTool({
+    name: 'standards_sources',
+    family: 'standards',
+    description: 'List local 1C standards/diagnostic source catalogs and counts.',
+    source: 'standards-index',
+    readOnly: true,
+    inputShape: {},
+    async run() {
+      return listStandardsSources();
+    },
+  }),
+];
+
+export const TOOL_MAP = new Map<string, ToolDefinition>(TOOL_REGISTRY.map((t) => [t.name, t]));
+
+export async function executeTool(
+  name: string,
+  rawInput: unknown,
+): Promise<ToolEnvelope<unknown>> {
+  const startedAt = Date.now();
+  const def = TOOL_MAP.get(name);
+  if (!def) {
+    return makeEnvelope(
+      name,
+      'config-loader',
+      startedAt,
+      err('NOT_FOUND', `Unknown tool: ${name}`, {
+        remediation: `Run "1ca tools" to see all ${TOOL_REGISTRY.length} available tools.`,
+      }),
+    );
+  }
+
+  const schema = z.object(def.inputShape);
+  const parsed = schema.safeParse(rawInput ?? {});
+  if (!parsed.success) {
+    return makeEnvelope(
+      name,
+      def.source,
+      startedAt,
+      err('INVALID_INPUT', `Invalid input for tool "${name}"`, {
+        details: { issues: parsed.error.issues },
+      }),
+    );
+  }
+
+  try {
+    const result = await def.run(parsed.data);
+    return makeEnvelope(name, def.source, startedAt, result);
+  } catch (cause) {
+    return makeEnvelope(
+      name,
+      def.source,
+      startedAt,
+      err('EXECUTION_FAILED', `Unhandled error in tool "${name}"`, { cause }),
+    );
+  }
+}

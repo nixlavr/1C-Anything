@@ -1,0 +1,226 @@
+import { Command } from 'commander';
+import {
+  MCP_AGENT_CONFIGS,
+  SKILL_PLATFORM_DIRS,
+  installSkills,
+  listBundledSkills,
+  registerMcpForAgent,
+  uninstallSkills,
+} from '../application/setup.js';
+import { TOOL_REGISTRY, executeTool } from '../contracts/index.js';
+import { startStdioMcpServer } from '../server/index.js';
+
+function printResult(value: unknown, asJson: boolean): void {
+  console.log(JSON.stringify(value, null, asJson ? 0 : 2));
+}
+
+async function runAndPrint(toolName: string, input: Record<string, unknown>, asJson = false): Promise<void> {
+  const env = await executeTool(toolName, input);
+  printResult(env, asJson);
+  if (!env.ok) process.exitCode = 1;
+}
+
+const program = new Command();
+program
+  .name('1ca')
+  .description('1C-Anything — unified AI toolkit for 1C:Enterprise (MCP, CLI, XML, Web UI, Vanessa, v8std)')
+  .version('0.1.0');
+
+program
+  .command('mcp')
+  .description('Start the unified 1C-Anything MCP server over stdio')
+  .action(async () => {
+    await startStdioMcpServer();
+  });
+
+program
+  .command('doctor')
+  .description('Inspect local 1C platform tools, browsers, project config, and standards index')
+  .option('--project-dir <dir>', 'Project directory')
+  .option('--json', 'Compact JSON output')
+  .action(async (opts) => {
+    await runAndPrint('env_doctor', { projectDir: opts.projectDir }, Boolean(opts.json));
+  });
+
+program
+  .command('tools')
+  .description('List all unified MCP/CLI tools')
+  .option('--family <family>', 'Filter by family (platform, xml, web, vanessa, standards)')
+  .option('--json', 'Output as JSON')
+  .action((opts) => {
+    const items = opts.family ? TOOL_REGISTRY.filter((t) => t.family === opts.family) : TOOL_REGISTRY;
+    if (opts.json) {
+      printResult(
+        items.map((t) => ({ name: t.name, family: t.family, readOnly: t.readOnly, description: t.description })),
+        true,
+      );
+      return;
+    }
+    for (const t of items) {
+      console.log(`${t.family.padEnd(10)} ${t.name.padEnd(26)} ${t.description}`);
+    }
+    console.log(`\nTotal: ${items.length} tools`);
+  });
+
+program
+  .command('call <tool>')
+  .description('Execute any unified tool by name with JSON input')
+  .option('-i, --input <json>', 'JSON object of tool arguments', '{}')
+  .option('--json', 'Compact JSON output')
+  .action(async (tool, opts) => {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(opts.input) as Record<string, unknown>;
+    } catch (e) {
+      console.error(`Invalid JSON for --input: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+    await runAndPrint(tool, parsed, Boolean(opts.json));
+  });
+
+program
+  .command('setup')
+  .description('Register 1c-anything MCP server (and optionally skills) for an AI coding agent')
+  .option('--agent <agent>', `Agent target (${Object.keys(MCP_AGENT_CONFIGS).join(', ')})`, 'claude-code')
+  .option('--project-dir <dir>', 'Target project directory', process.cwd())
+  .option('--with-skills', 'Also install bundled Agent Skills for the matching platform')
+  .action((opts) => {
+    const mcpRes = registerMcpForAgent(opts.agent, opts.projectDir);
+    if (!mcpRes.ok) {
+      console.error(mcpRes.error.message);
+      process.exit(1);
+    }
+    const output: Record<string, unknown> = { mcp: mcpRes.value };
+    if (opts.withSkills) {
+      const skillPlatform = SKILL_PLATFORM_DIRS[opts.agent] ? opts.agent : 'agents';
+      const skillRes = installSkills(skillPlatform, opts.projectDir);
+      if (!skillRes.ok) {
+        console.error(skillRes.error.message);
+        process.exit(1);
+      }
+      output.skills = {
+        platform: skillRes.value.platform,
+        targetDir: skillRes.value.targetDir,
+        count: skillRes.value.installed.length,
+      };
+    }
+    printResult(output, false);
+  });
+
+const skillsCmd = program.command('skills').description('Manage bundled 1C Agent Skills across AI platforms');
+skillsCmd
+  .command('list')
+  .description('List bundled skills')
+  .action(() => {
+    const skills = listBundledSkills();
+    for (const s of skills) console.log(s);
+    console.log(`\nTotal: ${skills.length} skills`);
+  });
+skillsCmd
+  .command('install <platform>')
+  .description(`Install skills into platform directory (${Object.keys(SKILL_PLATFORM_DIRS).join(', ')})`)
+  .option('--project-dir <dir>', 'Target project directory', process.cwd())
+  .action((platform, opts) => {
+    const res = installSkills(platform, opts.projectDir);
+    if (!res.ok) {
+      console.error(res.error.message);
+      process.exit(1);
+    }
+    printResult({ platform: res.value.platform, targetDir: res.value.targetDir, count: res.value.installed.length }, false);
+  });
+skillsCmd
+  .command('uninstall <platform>')
+  .description('Remove skills previously installed by 1c-anything')
+  .option('--project-dir <dir>', 'Target project directory', process.cwd())
+  .action((platform, opts) => {
+    const res = uninstallSkills(platform, opts.projectDir);
+    if (!res.ok) {
+      console.error(res.error.message);
+      process.exit(1);
+    }
+    printResult(res.value, false);
+  });
+
+const standardsCmd = program.command('standards').description('Query local v8std/ACC/BSLLS standards and diagnostics');
+standardsCmd
+  .command('search <query>')
+  .option('--limit <n>', 'Max results', '10')
+  .option('--family <family>', 'Filter family (acc, bslls, etc.)')
+  .option('--severity <severity>', 'Filter ACC severity')
+  .action(async (query, opts) => {
+    await runAndPrint('standards_search', {
+      query,
+      limit: Number(opts.limit),
+      family: opts.family,
+      severity: opts.severity,
+    });
+  });
+standardsCmd.command('get <code>').action(async (code) => {
+  await runAndPrint('standards_get_diagnostic', { code });
+});
+standardsCmd.command('sources').action(async () => {
+  await runAndPrint('standards_sources', {});
+});
+
+const xmlCmd = program.command('xml').description('Inspect, scaffold, and validate 1C XML artifacts');
+xmlCmd.command('validate <filePath>').action(async (filePath) => runAndPrint('xml_validate', { filePath }));
+xmlCmd.command('cf-info <path>').action(async (path) => runAndPrint('cf_info', { path }));
+xmlCmd
+  .command('cf-init <outputDir> <name>')
+  .option('--synonym <synonym>')
+  .option('--compatibility-mode <mode>')
+  .action(async (outputDir, name, opts) => runAndPrint('cf_init', { outputDir, name, ...opts }));
+xmlCmd.command('cf-validate <path>').action(async (path) => runAndPrint('cf_validate', { path }));
+xmlCmd
+  .command('cfe-init <outputDir> <name>')
+  .option('--prefix <namePrefix>')
+  .option('--purpose <purpose>')
+  .action(async (outputDir, name, opts) =>
+    runAndPrint('cfe_init', { outputDir, name, namePrefix: opts.prefix, purpose: opts.purpose }),
+  );
+xmlCmd.command('cfe-scan <path>').action(async (path) => runAndPrint('cfe_scan', { path }));
+xmlCmd.command('epf-init <outputDir> <name>').action(async (outputDir, name) => runAndPrint('epf_init', { outputDir, name }));
+xmlCmd.command('erf-init <outputDir> <name>').action(async (outputDir, name) => runAndPrint('erf_init', { outputDir, name }));
+xmlCmd.command('epf-validate <xmlPath>').action(async (xmlPath) => runAndPrint('epf_validate', { xmlPath }));
+xmlCmd.command('meta-info <xmlPath>').action(async (xmlPath) => runAndPrint('meta_info', { xmlPath }));
+xmlCmd.command('meta-validate <xmlPath>').action(async (xmlPath) => runAndPrint('meta_validate', { xmlPath }));
+xmlCmd.command('form-info <path>').action(async (path) => runAndPrint('form_info', { path }));
+xmlCmd.command('form-validate <path>').action(async (path) => runAndPrint('form_validate', { path }));
+xmlCmd.command('role-info <xmlPath>').action(async (xmlPath) => runAndPrint('role_info', { xmlPath }));
+xmlCmd.command('skd-info <xmlPath>').action(async (xmlPath) => runAndPrint('skd_info', { xmlPath }));
+xmlCmd.command('subsystem-info <xmlPath>').action(async (xmlPath) => runAndPrint('subsystem_info', { xmlPath }));
+
+const dbCmd = program.command('db').description('Manage 1C infobases');
+dbCmd.command('list').action(async () => runAndPrint('db_list', {}));
+dbCmd.command('create <path>').option('--template <useTemplate>').action(async (path, opts) => runAndPrint('db_create', { path, useTemplate: opts.template }));
+dbCmd.command('update').option('--db <dbId>').option('--connection <ibConnection>').option('--extension <extension>').action(async (opts) => runAndPrint('db_update', { dbId: opts.db, ibConnection: opts.connection, extension: opts.extension }));
+dbCmd.command('syntax-check').option('--db <dbId>').option('--connection <ibConnection>').option('--extension <extension>').action(async (opts) => runAndPrint('db_syntax_check', { dbId: opts.db, ibConnection: opts.connection, extension: opts.extension }));
+dbCmd.command('run').option('--db <dbId>').option('--connection <ibConnection>').option('--execute <execute>').option('--params <params>').option('--test-manager').option('--test-client').action(async (opts) =>
+  runAndPrint('db_run', {
+    dbId: opts.db,
+    ibConnection: opts.connection,
+    execute: opts.execute,
+    params: opts.params,
+    testManager: opts.testManager,
+    testClient: opts.testClient,
+  }),
+);
+
+const webCmd = program.command('web').description('Automate 1C web client via Playwright');
+webCmd.command('start <url>').option('--session <session>').option('--headless').action(async (url, opts) => runAndPrint('web_start', { url, session: opts.session, headless: opts.headless }));
+webCmd.command('status').option('--session <session>').action(async (opts) => runAndPrint('web_status', { session: opts.session }));
+webCmd.command('sessions').action(async () => runAndPrint('web_sessions', {}));
+webCmd.command('stop').option('--session <session>').action(async (opts) => runAndPrint('web_stop', { session: opts.session }));
+webCmd.command('shot <outputPath>').option('--session <session>').action(async (outputPath, opts) => runAndPrint('web_shot', { outputPath, session: opts.session }));
+webCmd.command('run <url> <scriptPath>').action(async (url, scriptPath) => runAndPrint('web_run', { url, scriptPath }));
+
+const vaCmd = program.command('va').description('Vanessa Automation MCP bridge & Gherkin tools');
+vaCmd.command('tools').action(async () => runAndPrint('va_list_tools', {}));
+vaCmd.command('status').option('--port <port>').action(async (opts) => runAndPrint('va_status', { port: opts.port ? Number(opts.port) : undefined }));
+vaCmd.command('run <featurePath>').option('--scenario <scenario>').option('--port <port>').action(async (featurePath, opts) => runAndPrint('va_run_feature', { featurePath, scenario: opts.scenario, port: opts.port ? Number(opts.port) : undefined }));
+vaCmd.command('parse <filePath>').action(async (filePath) => runAndPrint('gherkin_parse', { filePath }));
+
+program.parseAsync(process.argv).catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
