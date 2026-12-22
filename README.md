@@ -16,7 +16,7 @@
 
 ## Быстрый старт
 
-Скопируйте в своего ИИ-агента (Claude Code, Cursor, Gemini CLI, VS Code, OpenCode), открытого в папке проекта 1С:
+Скопируйте в своего ИИ-агента (Claude Code, Codex / ChatGPT, Cursor, Gemini CLI, Antigravity, Grok Build, OpenCode, VS Code, GitHub Copilot CLI, Qwen Code, Kimi Code, Kiro, Factory Droid, Windsurf / Devin), открытого в папке проекта 1С:
 
 > Установи 1C-Anything и подключи его к этому агенту через `npx 1c-anything@latest setup` — вместе с навыками и BSL Language Server. Покажи мне план установки на согласование, затем проверь установку.
 
@@ -29,7 +29,7 @@ npx 1c-anything@latest setup --verify     # проверить готовую у
 npx 1c-anything@latest setup --global --v8path "C:\Program Files\1cv8\8.3.27.2342"   # для всех проектов, с платформой
 ```
 
-`setup` регистрирует MCP-сервер в конфиге агента (прежний файл сохраняется как `.bak`), ставит навыки и BSL Language Server, затем проверяет: сервер отвечает со всеми инструментами, навыки на месте, линтер запускается, платформа 1С найдена. Без терминала (когда его запускает агент) команда только печатает план и ничего не меняет до повторного запуска с `--yes`. Флаги: `--agent <агент>` (`claude-desktop` — чаты приложения Claude), `--global` (пользовательский конфиг агента — для всех проектов), `--v8path <путь>` (платформа 1С, передаётся MCP-серверу как `V8PATH`; в терминале спрашивается, если платформа не найдена), `--no-skills`, `--no-bsl`, `--project-dir`, `--json`.
+`setup` регистрирует MCP-сервер в конфиге агента (прежний файл сохраняется как `.bak`), ставит навыки и BSL Language Server, затем проверяет: сервер отвечает со всеми инструментами, навыки на месте, линтер запускается, платформа 1С найдена. Без терминала (когда его запускает агент) команда только печатает план и ничего не меняет до повторного запуска с `--yes`. Флаги: `--agent <агент>` (`claude`, `codex` или `chatgpt`, `cursor`, `gemini`, `antigravity`, `grok`, `opencode`, `vscode`, `copilot`, `qwen`, `kimi`, `kiro`, `droid`, `windsurf`; `claude-desktop` — чаты приложения Claude), `--global` (пользовательский конфиг агента — для всех проектов), `--v8path <путь>` (платформа 1С, передаётся MCP-серверу как `V8PATH`; в терминале спрашивается, если платформа не найдена), `--no-skills`, `--no-bsl`, `--project-dir`, `--json`.
 
 ### Из исходников
 
@@ -38,6 +38,8 @@ git clone https://github.com/nixlavr/1C-Anything && cd 1C-Anything
 npm ci && npm run build && npm link
 cd /path/to/1c-project && 1ca setup
 ```
+
+Настройки агента, которые `setup` не касаются, сохраняются: в `config.toml` Codex и Grok меняется только таблица `[mcp_servers.1c-anything]`, комментарии и остальные разделы остаются как были.
 
 ### Навыки отдельно
 
@@ -213,6 +215,7 @@ git push origin main --tags
 ## Источники и благодарности
 
 Проект вдохновлён и использует материалы/спецификации следующих open-source проектов (их лицензии сохранены):
+- [rea](https://github.com/morluto/rea) (MIT) — расположение и формат MCP-конфигов ИИ-агентов для `setup`
 - [cc-1c-skills](https://github.com/Nikolay-Shirokov/cc-1c-skills) — навыки Claude Code для 1С, Playwright-движок `web-test`, хуки и XML/DSL-спецификации.
 - [vanessa-runner](https://github.com/vanessa-opensource/vanessa-runner) — CLI/MCP-раннер операций разработки и тестирования 1С.
 - [vanessa-automation](https://github.com/Pr-Mex/vanessa-automation) — BDD-фреймворк тестирования 1С и протокол живых MCP-инструментов TestClient.

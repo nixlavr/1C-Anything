@@ -90,9 +90,9 @@ program
     'Set up 1C-Anything for a coding agent: MCP server, skills and BSL Language Server. Shows the plan first; ' +
       'without a terminal it only prints the plan until run again with --yes. Verifies the installation at the end.',
   )
-  .option('--agent <agent>', `Agent (${SETUP_AGENTS.join(', ')}); detected when omitted`)
+  .option('--agent <agent>', `Agent (${SETUP_AGENTS.join(', ')}; also claude, chatgpt); detected when omitted`)
   .option('--project-dir <dir>', 'Project to set up (default: current directory)')
-  .option('--global', "Set up every project of this user: the agent's user-level MCP config and skills folder (always so for claude-desktop)")
+  .option('--global', "Set up every project of this user: the agent's user-level MCP config and skills folder (always so for claude-desktop and windsurf)")
   .option(
     '--v8path <path>',
     '1C platform: the folder with 1cv8 and 1cv8c, the version folder above its bin, or a binary; passed to the MCP server as V8PATH. ' +

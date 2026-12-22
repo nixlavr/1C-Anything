@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Result, err, ok } from '../domain/index.js';
+import { readTomlServer, writeTomlServer } from './toml.js';
 
 export const SKILL_PLATFORM_DIRS: Record<string, string> = {
   'claude-code': '.claude/skills',
@@ -17,18 +18,66 @@ export const SKILL_PLATFORM_DIRS: Record<string, string> = {
   kilo: '.kilocode/skills',
   kiro: '.kiro/skills',
   augment: '.augment/skills',
+  droid: '.factory/skills',
   agents: '.agents/skills',
 };
 
-export type McpConfigFormat = 'mcpServers' | 'vscode' | 'opencode';
+/** `toml`: [mcp_servers.<name>] tables of Codex and Grok Build; `copilot`: mcpServers with the tool list Copilot CLI wants. */
+export type McpConfigFormat = 'mcpServers' | 'vscode' | 'opencode' | 'copilot' | 'toml';
 
-export const MCP_AGENT_CONFIGS: Record<string, { file: string; format: McpConfigFormat }> = {
+/**
+ * Project-level MCP config of each agent. `skills` names the skills platform when it is not the agent itself: many agents
+ * read the shared .agents/skills. Locations follow the client table of rea (https://github.com/morluto/rea, MIT).
+ */
+export const MCP_AGENT_CONFIGS: Record<string, { file: string; format: McpConfigFormat; skills?: string }> = {
   'claude-code': { file: '.mcp.json', format: 'mcpServers' },
   cursor: { file: '.cursor/mcp.json', format: 'mcpServers' },
   gemini: { file: '.gemini/settings.json', format: 'mcpServers' },
   vscode: { file: '.vscode/mcp.json', format: 'vscode' },
   opencode: { file: 'opencode.json', format: 'opencode' },
+  codex: { file: '.codex/config.toml', format: 'toml', skills: 'agents' },
+  antigravity: { file: '.agents/mcp_config.json', format: 'mcpServers', skills: 'agents' },
+  grok: { file: '.grok/config.toml', format: 'toml', skills: 'agents' },
+  copilot: { file: '.github/mcp.json', format: 'copilot' },
+  qwen: { file: '.qwen/settings.json', format: 'mcpServers', skills: 'agents' },
+  kimi: { file: '.kimi-code/mcp.json', format: 'mcpServers', skills: 'agents' },
+  kiro: { file: '.kiro/settings/mcp.json', format: 'mcpServers' },
+  droid: { file: '.factory/mcp.json', format: 'mcpServers' },
 };
+
+/** Other names people use for the same agent. The ChatGPT app and the Codex IDE extension share the config of Codex CLI. */
+export const AGENT_ALIASES: Readonly<Record<string, string>> = {
+  claude: 'claude-code',
+  chatgpt: 'codex',
+  'codex-cli': 'codex',
+  'gemini-cli': 'gemini',
+  'grok-build': 'grok',
+  'copilot-cli': 'copilot',
+  'qwen-code': 'qwen',
+  'kimi-code': 'kimi',
+  devin: 'windsurf',
+  factory: 'droid',
+};
+
+/** What the user has to know or do besides restarting the agent. */
+export const AGENT_NOTES: Readonly<Record<string, { readonly project?: string; readonly always?: string }>> = {
+  codex: {
+    project: 'Codex reads .codex/config.toml only in a project you marked as trusted; --global works everywhere',
+    always: 'one config serves Codex CLI, its IDE extension and the ChatGPT desktop app; ChatGPT in a browser cannot start local servers',
+  },
+};
+
+/**
+ * Deadlines written when the user has none: the first npx start downloads the package, and dumping or loading an
+ * infobase takes minutes, longer than some agents wait by default.
+ */
+const AGENT_TIMEOUTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  codex: { startup_timeout_sec: 60, tool_timeout_sec: 900 },
+  grok: { startup_timeout_sec: 60 },
+  antigravity: { timeoutSeconds: 900 },
+  kimi: { startupTimeoutMs: 60_000, toolTimeoutMs: 900_000 },
+};
+export const agentTimeouts = (agent: string): Readonly<Record<string, number>> => AGENT_TIMEOUTS[agent] ?? {};
 
 /** Where an agent keeps its MCP servers and skills for every project of the user. */
 export interface GlobalAgentTarget {
@@ -44,7 +93,7 @@ export interface GlobalAgentTarget {
  * Agents with no project-level MCP config: setup always writes their user-level one. The Claude app (its chats)
  * keeps local MCP servers in claude_desktop_config.json.
  */
-export const USER_LEVEL_AGENTS: readonly string[] = ['claude-desktop'];
+export const USER_LEVEL_AGENTS: readonly string[] = ['claude-desktop', 'windsurf'];
 
 export function globalAgentTarget(
   agent: string,
@@ -53,6 +102,8 @@ export function globalAgentTarget(
   env: NodeJS.ProcessEnv = process.env,
 ): GlobalAgentTarget | undefined {
   const xdgConfig = env.XDG_CONFIG_HOME || join(home, '.config');
+  // Personal skills that several agents share.
+  const shared = { skillsDir: join(home, '.agents', 'skills'), skillsPlatform: 'agents' };
   switch (agent) {
     case 'claude-code':
       // User scope of `claude mcp add --scope user`.
@@ -77,6 +128,35 @@ export function globalAgentTarget(
         format: 'opencode',
         skillsDir: join(xdgConfig, 'opencode', 'skills'),
         skillsPlatform: 'opencode',
+      };
+    case 'codex':
+      return { mcpFile: join(env.CODEX_HOME || join(home, '.codex'), 'config.toml'), format: 'toml', ...shared };
+    case 'antigravity': {
+      const dir = join(home, '.gemini', 'config');
+      return { mcpFile: join(dir, 'mcp_config.json'), format: 'mcpServers', skillsDir: join(dir, 'skills'), skillsPlatform: 'antigravity' };
+    }
+    case 'grok':
+      return { mcpFile: join(env.GROK_HOME || join(home, '.grok'), 'config.toml'), format: 'toml', ...shared };
+    case 'copilot': {
+      const dir = env.COPILOT_HOME || join(home, '.copilot');
+      return { mcpFile: join(dir, 'mcp-config.json'), format: 'copilot', skillsDir: join(dir, 'skills'), skillsPlatform: 'copilot' };
+    }
+    case 'qwen':
+      return { mcpFile: join(env.QWEN_HOME || join(home, '.qwen'), 'settings.json'), format: 'mcpServers', ...shared };
+    case 'kimi':
+      return { mcpFile: join(env.KIMI_CODE_HOME || join(home, '.kimi-code'), 'mcp.json'), format: 'mcpServers', ...shared };
+    case 'kiro': {
+      const dir = env.KIRO_HOME || join(home, '.kiro');
+      return { mcpFile: join(dir, 'settings', 'mcp.json'), format: 'mcpServers', skillsDir: join(dir, 'skills'), skillsPlatform: 'kiro' };
+    }
+    case 'droid':
+      return { mcpFile: join(home, '.factory', 'mcp.json'), format: 'mcpServers', skillsDir: join(home, '.factory', 'skills'), skillsPlatform: 'droid' };
+    case 'windsurf':
+      // Windsurf became Devin Desktop and reads the config of Devin.
+      return {
+        mcpFile: join(platform === 'win32' ? env.APPDATA || join(home, 'AppData', 'Roaming') : xdgConfig, 'devin', 'mcp_config.json'),
+        format: 'mcpServers',
+        ...shared,
       };
     case 'claude-desktop': {
       // The file the app opens with Settings → Developer → Edit Config; the app also keeps its preferences there.
@@ -229,7 +309,7 @@ export function registerMcpForAgent(
       details: { supported: Object.keys(MCP_AGENT_CONFIGS) },
     });
   }
-  const res = writeMcpServerEntry(resolve(projectDir, spec.file), spec.format, launcher, env);
+  const res = writeMcpServerEntry(resolve(projectDir, spec.file), spec.format, launcher, env, agentTimeouts(agent));
   return res.ok ? ok({ agent, ...res.value }) : res;
 }
 
@@ -249,15 +329,18 @@ export function mcpEntryEnv(entry: unknown, format: McpConfigFormat): Record<str
 /**
  * Adds or replaces the `1c-anything` server in an MCP config file, keeping everything else in it (the file is
  * also kept as .bak). Variables the entry already has stay unless `env` sets them again, so running setup
- * again without --v8path keeps the platform chosen before.
+ * again without --v8path keeps the platform chosen before. Other settings of the entry stay too (approvals, a disabled
+ * flag); `timeouts` are added only when it has none.
  */
 export function writeMcpServerEntry(
   configPath: string,
   format: McpConfigFormat,
   launcher: McpLauncher = mcpLauncher(),
   env: Readonly<Record<string, string>> = {},
+  timeouts: Readonly<Record<string, number>> = {},
 ): Result<{ readonly configPath: string; readonly backupPath?: string; readonly entry: Record<string, unknown> }> {
   mkdirSync(dirname(configPath), { recursive: true });
+  if (format === 'toml') return writeTomlEntry(configPath, launcher, env, timeouts);
 
   let existing: Record<string, unknown> = {};
   let backupPath: string | undefined;
@@ -275,16 +358,26 @@ export function writeMcpServerEntry(
   const section = mcpServersSection(existing, format) ?? {};
   const mergedEnv = { ...mcpEntryEnv(section['1c-anything'], format), ...env };
   const withEnv = Object.keys(mergedEnv).length > 0;
+  // What starts the server is replaced as a whole; an address of a remote server must not survive next to a command.
+  const { command: _c, args: _a, env: _e, environment: _n, type: _t, url: _u, httpUrl: _h, serverUrl: _s, ...rest } = (section['1c-anything'] ?? {}) as Record<string, unknown>;
+  const kept = { ...timeouts, ...rest };
   let entry: Record<string, unknown>;
   let updated: Record<string, unknown>;
   if (format === 'vscode') {
-    entry = { type: 'stdio', command: launcher.command, args: [...launcher.args], ...(withEnv ? { env: mergedEnv } : {}) };
+    entry = { type: 'stdio', command: launcher.command, args: [...launcher.args], ...(withEnv ? { env: mergedEnv } : {}), ...kept };
     updated = { ...existing, servers: { ...section, '1c-anything': entry } };
   } else if (format === 'opencode') {
-    entry = { type: 'local', command: [launcher.command, ...launcher.args], enabled: true, ...(withEnv ? { environment: mergedEnv } : {}) };
+    entry = { type: 'local', command: [launcher.command, ...launcher.args], enabled: true, ...(withEnv ? { environment: mergedEnv } : {}), ...kept };
     updated = { ...existing, mcp: { ...section, '1c-anything': entry } };
   } else {
-    entry = { command: launcher.command, args: [...launcher.args], ...(withEnv ? { env: mergedEnv } : {}) };
+    entry = {
+      ...(format === 'copilot' ? { type: 'local' } : {}),
+      command: launcher.command,
+      args: [...launcher.args],
+      ...(withEnv ? { env: mergedEnv } : {}),
+      ...(format === 'copilot' ? { tools: ['*'] } : {}),
+      ...kept,
+    };
     updated = { ...existing, mcpServers: { ...section, '1c-anything': entry } };
   }
 
@@ -292,8 +385,28 @@ export function writeMcpServerEntry(
   return ok({ configPath, backupPath, entry });
 }
 
+function writeTomlEntry(
+  configPath: string,
+  launcher: McpLauncher,
+  env: Readonly<Record<string, string>>,
+  timeouts: Readonly<Record<string, number>>,
+): Result<{ readonly configPath: string; readonly backupPath?: string; readonly entry: Record<string, unknown> }> {
+  const raw = existsSync(configPath) ? readFileSync(configPath, 'utf8') : undefined;
+  let updated: string;
+  try {
+    updated = writeTomlServer(raw ?? '', '1c-anything', { command: launcher.command, args: launcher.args, env }, timeouts);
+  } catch (cause) {
+    return err('CONFIG_ERROR', `Cannot edit ${configPath}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+  const backupPath = raw === undefined ? undefined : `${configPath}.bak`;
+  if (backupPath) writeFileSync(backupPath, raw as string, 'utf8');
+  writeFileSync(configPath, updated, 'utf8');
+  return ok({ configPath, backupPath, entry: { ...readTomlServer(updated, '1c-anything') } });
+}
+
 /** The `1c-anything` entry of an MCP config file, if the file has one. */
 export function readMcpServerEntry(configPath: string, format: McpConfigFormat): unknown {
+  if (format === 'toml') return readTomlServer(readFileSync(configPath, 'utf8'), '1c-anything');
   const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
   return mcpServersSection(config, format)?.['1c-anything'];
 }

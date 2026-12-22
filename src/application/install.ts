@@ -13,11 +13,14 @@ import { type Result, err, ok } from '../domain/index.js';
 import { bslLsCacheDir, bslLsStatus, installBslLs, listBslLsInstallations, platformImage } from '../providers/bslls/index.js';
 import { discover1CBinary, resolvePlatformPath } from '../providers/platform/discovery.js';
 import {
+  AGENT_ALIASES,
+  AGENT_NOTES,
   MCP_AGENT_CONFIGS,
   type McpConfigFormat,
   type McpLauncher,
   SKILL_PLATFORM_DIRS,
   USER_LEVEL_AGENTS,
+  agentTimeouts,
   globalAgentTarget,
   installSkillsInto,
   listBundledSkills,
@@ -66,6 +69,8 @@ export interface SetupPlan {
   readonly launcher: McpLauncher;
   readonly actions: readonly SetupAction[];
   readonly skipped: readonly { readonly id: SetupAction['id']; readonly reason: string }[];
+  /** What to know about this agent. */
+  readonly notes: readonly string[];
   /** The command that applies exactly this plan without asking again. */
   readonly applyCommand: string;
 }
@@ -90,12 +95,23 @@ export function detectAgent(projectDir: string, env: NodeJS.ProcessEnv = process
   if (env.CURSOR_TRACE_ID || env.CURSOR_AGENT) return { agent: 'cursor', by: env.CURSOR_TRACE_ID ? 'CURSOR_TRACE_ID' : 'CURSOR_AGENT' };
   if (env.GEMINI_CLI) return { agent: 'gemini', by: 'GEMINI_CLI' };
   if (env.OPENCODE) return { agent: 'opencode', by: 'OPENCODE' };
+  for (const name of ['CODEX_THREAD_ID', 'CODEX_SANDBOX', 'CODEX_CI']) if (env[name]) return { agent: 'codex', by: name };
+  if (env.ANTIGRAVITY_AGENT) return { agent: 'antigravity', by: 'ANTIGRAVITY_AGENT' };
+  if (env.COPILOT_CLI) return { agent: 'copilot', by: 'COPILOT_CLI' };
   const present: readonly [string, string][] = [
     ['.mcp.json', 'claude-code'],
     ['.claude', 'claude-code'],
     ['.cursor', 'cursor'],
     ['.gemini', 'gemini'],
     ['opencode.json', 'opencode'],
+    ['.codex', 'codex'],
+    ['.agents/mcp_config.json', 'antigravity'],
+    ['.grok', 'grok'],
+    ['.qwen', 'qwen'],
+    ['.kimi-code', 'kimi'],
+    ['.kiro', 'kiro'],
+    ['.factory', 'droid'],
+    ['.github/mcp.json', 'copilot'],
     ['.vscode/mcp.json', 'vscode'],
   ];
   for (const [file, agent] of present) if (existsSync(join(projectDir, file))) return { agent, by: file };
@@ -139,7 +155,7 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
     });
   }
   const cwd = resolve(options.projectDir ?? process.cwd());
-  const detected = options.agent ? { agent: options.agent, by: '--agent' } : detectAgent(cwd, options.env);
+  const detected = options.agent ? { agent: AGENT_ALIASES[options.agent] ?? options.agent, by: '--agent' } : detectAgent(cwd, options.env);
   if (!SETUP_AGENTS.includes(detected.agent)) {
     return err('INVALID_INPUT', `Unsupported agent: ${detected.agent}`, { remediation: `Use --agent with one of: ${SETUP_AGENTS.join(', ')}.` });
   }
@@ -166,7 +182,7 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
     skillsPlatform = target.skillsPlatform;
   } else {
     mcpConfig = { file: join(projectDir, spec.file), format: spec.format };
-    skillsPlatform = SKILL_PLATFORM_DIRS[detected.agent] ? detected.agent : 'agents';
+    skillsPlatform = spec.skills ?? (SKILL_PLATFORM_DIRS[detected.agent] ? detected.agent : 'agents');
     skillsDir = join(projectDir, SKILL_PLATFORM_DIRS[skillsPlatform]);
   }
 
@@ -246,6 +262,7 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
     launcher,
     actions,
     skipped,
+    notes: [scope === 'project' ? AGENT_NOTES[detected.agent]?.project : undefined, AGENT_NOTES[detected.agent]?.always].filter((n) => n !== undefined),
     applyCommand: `${runner} setup ${flags}`,
   });
 }
@@ -264,7 +281,7 @@ export async function applySetup(plan: SetupPlan, onStep: (step: SetupStepResult
   };
   for (const action of plan.actions) {
     if (action.id === 'mcp') {
-      const res = writeMcpServerEntry(plan.mcpConfig.file, plan.mcpConfig.format, plan.launcher, plan.v8path ? { V8PATH: plan.v8path } : {});
+      const res = writeMcpServerEntry(plan.mcpConfig.file, plan.mcpConfig.format, plan.launcher, plan.v8path ? { V8PATH: plan.v8path } : {}, agentTimeouts(plan.agent));
       record(
         res.ok
           ? { id: 'mcp', ok: true, detail: `${res.value.configPath}${plan.v8path ? ` (V8PATH=${plan.v8path})` : ''}` }
@@ -423,6 +440,7 @@ export function formatPlan(plan: SetupPlan): string {
   });
   if (!plan.actions.length) lines.push('  Nothing to change.');
   for (const s of plan.skipped) lines.push(`  –  ${s.id}: skipped, ${s.reason}`);
+  for (const note of plan.notes) lines.push(`  !  ${note}`);
   return lines.join('\n');
 }
 

@@ -66,7 +66,18 @@ Verification
 
 ### Агенты {#agents}
 
-Агент определяется сам: по переменным окружения (Claude Code, Cursor, Gemini CLI, OpenCode), затем по файлам в проекте. Другой агент задаётся явно: `--agent cursor`.
+Агент определяется сам: по переменным окружения (Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, Copilot CLI), затем по файлам в проекте. Другой агент задаётся явно, например `--agent grok`; все значения — в таблице [ниже](#manual).
+
+```bash
+npx 1c-anything@latest setup --agent codex --global         # Codex CLI, расширение Codex и приложение ChatGPT
+npx 1c-anything@latest setup --agent antigravity --global
+npx 1c-anything@latest setup --agent grok --global
+```
+
+- **Codex и ChatGPT.** `--agent chatgpt` — то же, что `--agent codex`: Codex CLI, его расширение для IDE и приложение ChatGPT для компьютера читают один `config.toml`. Проектный `.codex/config.toml` действует только в проекте, который вы отметили в Codex как доверенный. ChatGPT в браузере локальные серверы не запускает.
+- **Codex и Grok Build.** В `config.toml` меняется только таблица `[mcp_servers.1c-anything]`, комментарии и остальные настройки сохраняются. Если сервер записан там иначе (одной строкой в `mcp_servers`), `setup` остановится и назовёт строку.
+- **Время ожидания.** Выгрузка и загрузка баз идут минутами. Для Codex, Antigravity и Kimi Code `setup` записывает 15 минут на вызов инструмента, для Codex, Grok Build и Kimi Code — минуту на запуск сервера. Ваши значения не меняются.
+- **Windsurf** стал Devin Desktop; `--agent windsurf` пишет его пользовательский конфиг.
 
 ### Для всех проектов {#global}
 
@@ -123,9 +134,18 @@ cd /path/to/my-1c-project
 | Gemini CLI | `.gemini/settings.json` | `.gemini/skills` | `~/.gemini/settings.json`, `~/.gemini/skills` |
 | VS Code | `.vscode/mcp.json` | `.agents/skills` (для Copilot: `1ca skills install copilot`) | `mcp.json` профиля (`%APPDATA%\Code\User`, `~/Library/Application Support/Code/User`, `~/.config/Code/User`), `~/.copilot/skills` |
 | OpenCode | `opencode.json` | `.opencode/skills` | `~/.config/opencode/opencode.json`, `~/.config/opencode/skills` |
+| Codex, ChatGPT (`codex`) | `.codex/config.toml` | `.agents/skills` | `~/.codex/config.toml` (или `$CODEX_HOME`), `~/.agents/skills` |
+| Antigravity (`antigravity`) | `.agents/mcp_config.json` | `.agents/skills` | `~/.gemini/config/mcp_config.json`, `~/.gemini/config/skills` |
+| Grok Build (`grok`) | `.grok/config.toml` | `.agents/skills` | `~/.grok/config.toml` (или `$GROK_HOME`), `~/.agents/skills` |
+| GitHub Copilot CLI (`copilot`) | `.github/mcp.json` | `.github/skills` | `~/.copilot/mcp-config.json` (или `$COPILOT_HOME`), `~/.copilot/skills` |
+| Qwen Code (`qwen`) | `.qwen/settings.json` | `.agents/skills` | `~/.qwen/settings.json` (или `$QWEN_HOME`), `~/.agents/skills` |
+| Kimi Code (`kimi`) | `.kimi-code/mcp.json` | `.agents/skills` | `~/.kimi-code/mcp.json` (или `$KIMI_CODE_HOME`), `~/.agents/skills` |
+| Kiro (`kiro`) | `.kiro/settings/mcp.json` | `.kiro/skills` | `~/.kiro/settings/mcp.json`, `~/.kiro/skills` |
+| Factory Droid (`droid`) | `.factory/mcp.json` | `.factory/skills` | `~/.factory/mcp.json`, `~/.factory/skills` |
+| Windsurf / Devin (`windsurf`) | — | — | всегда: `devin/mcp_config.json` в `%APPDATA%` или `~/.config`, `~/.agents/skills` |
 | Приложение Claude (`--agent claude-desktop`) | — | — | всегда: `claude_desktop_config.json` (`%APPDATA%\Claude`, `~/Library/Application Support/Claude`), навыки не ставятся |
 
-Навыки отдельно, в том числе для Codex, Windsurf, Cline, Roo, Kilo, Kiro, Augment и общего каталога `.agents`:
+Навыки отдельно, в том числе для Cline, Roo, Kilo, Augment и общего каталога `.agents`:
 
 ```bash
 1ca skills list
@@ -146,6 +166,15 @@ cd /path/to/my-1c-project
     }
   }
 }
+```
+
+Для агентов с TOML (Codex, Grok Build):
+
+```toml config.toml
+[mcp_servers.1c-anything]
+command = "node"
+args = ["/path/to/1C-Anything/bin/1ca.mjs", "mcp"]
+startup_timeout_sec = 60
 ```
 
 Сервер отдаёт {{count.tools}} инструментов с подсказками `readOnly` и `destructive`. Агент видит, что безопасно, а что требует подтверждения. Ещё он отдаёт промпты `1c_develop_feature`, `1c_test_in_web`, `1c_coding_standards` и `1c_review_standards`.

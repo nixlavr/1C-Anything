@@ -19,7 +19,7 @@ layout: landing
 <section class="setup-card" id="install" aria-labelledby="install-title">
 <div class="setup-agent">
 <h2 id="install-title">Установить 1C-Anything</h2>
-<p class="muted">Агента ещё нет? Подойдёт Claude Code, Cursor, Gemini CLI, VS Code или OpenCode. <a href="install.html#agents">Как выбрать →</a></p>
+<p class="muted">Агента ещё нет? Подойдёт Claude Code, Codex, Cursor, Gemini CLI, Antigravity, Grok Build, VS Code или OpenCode. <a href="install.html#agents">Как выбрать →</a></p>
 <p>Скопируйте в своего агента:</p>
 <div class="agent-terminal">
 <div class="agent-terminal-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Ваш агент</span><span class="spacer"></span><button class="btn quiet copy" type="button" data-copy-text="#install-prompt">{{icon:copy}}<span>Копировать</span></button></div>
