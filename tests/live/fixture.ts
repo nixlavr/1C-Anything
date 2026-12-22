@@ -4,6 +4,7 @@ import { cfInit } from '../../src/providers/xml/index.js';
 import { V8_NAMESPACES, newUuid, write1CXmlFile } from '../../src/providers/xml/parser.js';
 
 export const FIXTURE_USER = 'Tester';
+export const FIXTURE_USER2 = 'Tester2';
 
 const syn = (text: string) =>
   `<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>${text}</v8:content></v8:item></Synonym>`;
@@ -75,14 +76,18 @@ export function writeFixtureConfig(outputDir: string): void {
   write1CXmlFile(
     join(outputDir, 'DataProcessors', report, 'Forms', 'Форма', 'Ext', 'Form.xml'),
     `<?xml version="1.0" encoding="UTF-8"?>
-<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.17">
+<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.17">
+<Events><Event name="OnOpen">ПриОткрытии</Event></Events>
 <ChildItems>
 <Button name="Сформировать" id="1"><Type>UsualButton</Type><CommandName>Form.Command.Сформировать</CommandName></Button>
 <SpreadSheetDocumentField name="Результат" id="2"><DataPath>Результат</DataPath></SpreadSheetDocumentField>
+<UsualGroup name="Дополнительно" id="3"><Title><v8:item><v8:lang>ru</v8:lang><v8:content>Дополнительно</v8:content></v8:item></Title><Group>Vertical</Group><Behavior>Collapsible</Behavior><Collapsed>true</Collapsed>
+<ChildItems><InputField name="Примечание" id="4"><DataPath>Примечание</DataPath></InputField></ChildItems></UsualGroup>
 </ChildItems>
 <Attributes>
 <Attribute name="Объект" id="1"><Type><v8:Type>cfg:DataProcessorObject.${report}</v8:Type></Type><MainAttribute>true</MainAttribute></Attribute>
 <Attribute name="Результат" id="2"><Type><v8:Type xmlns:mxl="http://v8.1c.ru/8.2/data/spreadsheet">mxl:SpreadsheetDocument</v8:Type></Type></Attribute>
+<Attribute name="Примечание" id="3"><Type><v8:Type>xs:string</v8:Type></Type></Attribute>
 </Attributes>
 <Commands><Command name="Сформировать" id="1"><Title><v8:item><v8:lang>ru</v8:lang><v8:content>Сформировать</v8:content></v8:item></Title><Action>Сформировать</Action><Use><xr:Common>true</xr:Common></Use></Command></Commands>
 </Form>`,
@@ -90,6 +95,20 @@ export function writeFixtureConfig(outputDir: string): void {
   writeModule(
     formModulePath,
     `&НаКлиенте
+Процедура ПриОткрытии(Отказ)
+
+	Примечание = ПараметрЗапуска + " / " + ИмяТекущегоПользователя();
+
+КонецПроцедуры
+
+&НаСервере
+Функция ИмяТекущегоПользователя()
+
+	Возврат ИмяПользователя();
+
+КонецФункции
+
+&НаКлиенте
 Процедура Сформировать(Команда)
 
 	СформироватьНаСервере();
@@ -176,6 +195,8 @@ ${rights('Document.ПоступлениеТоваров', [...dataRights, 'Posti
 <UseStandardCommands>true</UseStandardCommands><NumberType>String</NumberType><NumberLength>9</NumberLength><Autonumbering>true</Autonumbering>
 <Posting>Allow</Posting><RealTimePosting>Deny</RealTimePosting>
 </Properties><ChildObjects>${attribute('Комментарий', 'Комментарий', string(200))}
+${attribute('Аналог', 'Аналог', '<v8:Type>cfg:CatalogRef.Номенклатура</v8:Type>')}
+${attribute('Срок', 'Срок', '<v8:Type>xs:dateTime</v8:Type><v8:DateQualifiers><v8:DateFractions>Date</v8:DateFractions></v8:DateQualifiers>')}
 <TabularSection uuid="${newUuid()}"><InternalInfo>${row('TabularSection')}${row('TabularSectionRow')}</InternalInfo>
 <Properties><Name>Товары</Name>${syn('Товары')}</Properties><ChildObjects>
 ${attribute('Номенклатура', 'Номенклатура', '<v8:Type>cfg:CatalogRef.Номенклатура</v8:Type>')}
@@ -196,9 +217,10 @@ ${attribute('Сумма', 'Сумма', number(15, 2))}
     `\uFEFFПроцедура УстановкаПараметровСеанса(ТребуемыеПараметры)
 
 	Если ТребуемыеПараметры = Неопределено И ПользователиИнформационнойБазы.ПолучитьПользователей().Количество() = 0 Тогда
+		Для Каждого Имя Из СтрРазделить("${FIXTURE_USER},${FIXTURE_USER2}", ",") Цикл
 		Пользователь = ПользователиИнформационнойБазы.СоздатьПользователя();
-		Пользователь.Имя = "${FIXTURE_USER}";
-		Пользователь.ПолноеИмя = "${FIXTURE_USER}";
+		Пользователь.Имя = Имя;
+		Пользователь.ПолноеИмя = Имя;
 		Пользователь.АутентификацияСтандартная = Истина;
 		Пользователь.ПоказыватьВСпискеВыбора = Истина;
 		Защита = Новый ОписаниеЗащитыОтОпасныхДействий;
@@ -206,6 +228,7 @@ ${attribute('Сумма', 'Сумма', number(15, 2))}
 		Пользователь.ЗащитаОтОпасныхДействий = Защита;
 		Пользователь.Роли.Добавить(Метаданные.Роли.ПолныеПрава);
 		Пользователь.Записать();
+		КонецЦикла;
 	КонецЕсли;
 
 	// Vanessa Automation reads feature files through client_mcp, which is impossible in safe mode.

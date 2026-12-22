@@ -1,5 +1,7 @@
+import { resolve } from 'node:path';
 import { z } from 'zod';
 import {
+  type DatabaseConfig,
   type ObservationSource,
   type Result,
   type ToolEnvelope,
@@ -41,11 +43,13 @@ import {
   SUPPORTED_STEP_PHRASES,
   TEST_ACTIONS,
   featureToPlan,
+  hasManagerFor,
+  listManagerSessions,
   listTestClients,
   normalizePlan,
   runTestPlan,
-  startTestClient,
-  stopTestClient,
+  startTestSession,
+  stopTestSession,
 } from '../providers/testclient/index.js';
 import {
   VANESSA_KNOWN_MCP_TOOLS,
@@ -135,6 +139,11 @@ async function withBackup<T>(
   return ok({ ...(res.value as object), backup: backup.value } as T & { readonly backup: { readonly path?: string; readonly skipped?: string } });
 }
 
+/** 1C resolves a relative path from its own working folder, the config means its own one. */
+function absoluteDbPath(db: DatabaseConfig, projectDir: string): DatabaseConfig {
+  return db.type === 'file' && db.path ? { ...db, path: resolve(projectDir, db.path) } : db;
+}
+
 function resolveDbOptions(input: {
   dbId?: string;
   ibConnection?: string;
@@ -164,7 +173,7 @@ function resolveDbOptions(input: {
   return ok({
     cfg,
     opts: {
-      db: dbRes.value,
+      db: absoluteDbPath(dbRes.value, cfg.projectDir),
       ibConnection: undefined,
       user: input.user,
       password: input.password,
@@ -177,9 +186,19 @@ function resolveDbOptions(input: {
 const testRunFields = {
   ...dbTargetFields,
   port: z.number().int().min(1024).max(65535).optional().describe('TestClient port (default: first free port, or the only running client)'),
-  startClient: z.boolean().optional().describe('Start a dedicated TestClient (default true). false attaches to a client started by tc_start'),
+  startClient: z
+    .boolean()
+    .optional()
+    .describe('Start a dedicated TestClient. false attaches to a running one. Default: attach if "port" names a client started by tc_start, else start'),
   stopClient: z.boolean().optional().describe('Stop the TestClient afterwards (default: only if it was started by this call)'),
 };
+
+/** A running client already has a manager logged in to its infobase, so the infobase may be omitted. */
+function resolveTestTarget(input: Parameters<typeof resolveDbOptions>[0] & { port?: number; startClient?: boolean }) {
+  if (!input.dbId && !input.ibConnection && hasManagerFor(input)) return ok({ timeoutMs: input.timeoutMs } as BasePlatformOptions);
+  const r = resolveDbOptions(input);
+  return r.ok ? ok(r.value.opts as BasePlatformOptions) : r;
+}
 
 const testStepSchema = z.looseObject({ action: z.string().describe('Action name, see tc_steps') });
 
@@ -1068,43 +1087,62 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   defineTool({
     name: 'tc_start',
     family: 'testclient',
-    description: 'Start a 1C thin client in /TESTCLIENT mode and wait until it listens. Keep it running to drive the UI step by step.',
+    description:
+      'Start a 1C thin client in /TESTCLIENT mode and a TestManager connected to it. Both stay open: later tc_inspect / tc_run_scenario / tc_run_feature calls with this port run at once, without starting 1C again. Stop them with tc_stop.',
     source: 'testclient',
     readOnly: false,
-    inputShape: { ...dbTargetFields, port: testRunFields.port },
+    inputShape: {
+      ...dbTargetFields,
+      port: testRunFields.port,
+      manager: z
+        .boolean()
+        .optional()
+        .describe('Start the TestManager too (default true, false with startupDialogs). false: the first command starts it and must name the infobase and user'),
+      params: z.string().optional().describe('Launch parameter of the client (/C), e.g. a test mode key of the configuration'),
+      startupDialogs: z
+        .boolean()
+        .optional()
+        .describe('Show login, password change and licence windows so that a person can answer them (default false: 1C exits instead)'),
+      managerUser: z.string().optional().describe('Infobase user of the TestManager if it differs from "user", e.g. to test the rights of "user" but query data as an administrator'),
+      managerPassword: z.string().optional().describe('Password of managerUser or secret://env/VAR'),
+    },
     async run(input) {
       const r = resolveDbOptions(input);
       if (!r.ok) return r;
-      const { timeoutMs, ...opts } = r.value.opts;
-      return startTestClient({ ...opts, port: input.port, readyTimeoutMs: timeoutMs });
+      const { port, manager, params, startupDialogs, managerUser, managerPassword } = input;
+      return startTestSession({ ...r.value.opts, port, manager, params, startupDialogs, managerUser, managerPassword });
     },
   }),
   defineTool({
     name: 'tc_status',
     family: 'testclient',
-    description: 'List running TestClients started by 1c-anything (port, pid, infobase).',
+    description: 'List running TestClients started by 1c-anything (port, pid, infobase) and the TestManagers connected to clients.',
     source: 'testclient',
     readOnly: true,
     inputShape: {},
     async run() {
-      return ok({ clients: listTestClients() });
+      return ok({
+        clients: listTestClients(),
+        managers: listManagerSessions().map(({ port, pid, startedAt }) => ({ port, pid, startedAt })),
+      });
     },
   }),
   defineTool({
     name: 'tc_stop',
     family: 'testclient',
-    description: 'Stop a TestClient started by 1c-anything, by port.',
+    description: 'Stop a TestClient started by 1c-anything and its TestManager, by port.',
     source: 'testclient',
     readOnly: false,
     inputShape: { port: z.number().int().min(1024).max(65535) },
     async run(input) {
-      return stopTestClient(input.port);
+      return stopTestSession(input.port);
     },
   }),
   defineTool({
     name: 'tc_inspect',
     family: 'testclient',
-    description: 'Describe the current form of a running TestClient: element names, titles, values, open forms, user messages. Optionally open a navigation link first.',
+    description:
+      'Describe the current form of a running TestClient: usable elements (names, titles, values), open forms, user messages. "filter" finds an element by name or title, "full" returns hidden elements and groups too. Optionally open a navigation link first.',
     source: 'testclient',
     readOnly: false,
     inputShape: {
@@ -1112,19 +1150,21 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       port: testRunFields.port,
       link: z.string().optional().describe('Navigation link to open first, e.g. e1cib/list/Документ.Имя'),
       title: z.string().optional().describe('Form title to wait for and inspect'),
+      filter: z.string().optional().describe('Part of an element name or title: return only matching elements, hidden ones too'),
+      full: z.boolean().optional().describe('Return all elements; a large form gives over 100,000 characters'),
     },
     async run(input) {
-      const r = resolveDbOptions(input);
+      const r = resolveTestTarget({ ...input, startClient: false });
       if (!r.ok) return r;
       const plan = normalizePlan({
         steps: [
           ...(input.link ? [{ action: 'openLink', link: input.link }] : []),
           ...(input.title ? [{ action: 'waitForm', title: input.title }] : []),
-          { action: 'inspectForm' },
+          { action: 'inspectForm', filter: input.filter ?? '', full: input.full ?? false },
         ],
       });
       if (!plan.ok) return plan;
-      const res = await runTestPlan({ ...r.value.opts, plan: plan.value, port: input.port, startClient: false });
+      const res = await runTestPlan({ ...r.value, plan: plan.value, port: input.port, startClient: false });
       return res.ok ? ok(res.value.report.scenarios[0]?.steps.at(-1)?.data) : res;
     },
   }),
@@ -1143,10 +1183,10 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     async run(input) {
       const plan = normalizePlan(input);
       if (!plan.ok) return plan;
-      const r = resolveDbOptions(input);
+      const r = resolveTestTarget(input);
       if (!r.ok) return r;
       return runTestPlan({
-        ...r.value.opts,
+        ...r.value,
         plan: plan.value,
         port: input.port,
         startClient: input.startClient,
@@ -1173,10 +1213,10 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       const plan = featureToPlan(feature.value, { scenario: input.scenario });
       if (!plan.ok) return plan;
       if (input.dryRun) return ok({ plan: plan.value });
-      const r = resolveDbOptions(input);
+      const r = resolveTestTarget(input);
       if (!r.ok) return r;
       return runTestPlan({
-        ...r.value.opts,
+        ...r.value,
         plan: plan.value,
         port: input.port,
         startClient: input.startClient,

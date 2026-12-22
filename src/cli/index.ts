@@ -407,7 +407,23 @@ tcCmd
   .option('--db <dbId>')
   .option('--connection <ibConnection>')
   .option('--port <port>')
-  .action(async (opts) => runAndPrint('tc_start', { dbId: opts.db, ibConnection: opts.connection, port: toPort(opts.port) }));
+  .option('--user <user>', '1C infobase user')
+  .option('--params <text>', 'Launch parameter of the client (/C)')
+  .option('--startup-dialogs', 'Show login and password windows; the first command starts the TestManager')
+  .option('--manager-user <user>', 'Infobase user of the TestManager if it differs from --user')
+  .option('--no-manager', 'Start only the client; the first command starts the TestManager')
+  .action(async (opts) =>
+    runAndPrint('tc_start', {
+      dbId: opts.db,
+      ibConnection: opts.connection,
+      port: toPort(opts.port),
+      user: opts.user,
+      params: opts.params,
+      startupDialogs: opts.startupDialogs,
+      managerUser: opts.managerUser,
+      manager: opts.manager ? undefined : false,
+    }),
+  );
 tcCmd.command('status').action(async () => runAndPrint('tc_status', {}));
 tcCmd.command('stop <port>').action(async (port) => runAndPrint('tc_stop', { port: Number(port) }));
 tcCmd
@@ -418,6 +434,8 @@ tcCmd
   .option('--port <port>')
   .option('--link <link>', 'Navigation link to open first')
   .option('--title <title>', 'Form title to wait for')
+  .option('--filter <text>', 'Return only elements whose name or title contains the text, hidden ones too')
+  .option('--full', 'Return all elements, including hidden ones')
   .action(async (opts) =>
     runAndPrint('tc_inspect', {
       dbId: opts.db,
@@ -425,6 +443,8 @@ tcCmd
       port: toPort(opts.port),
       link: opts.link,
       title: opts.title,
+      filter: opts.filter,
+      full: opts.full,
     }),
   );
 tcCmd
@@ -443,7 +463,7 @@ tcCmd
       ibConnection: opts.connection,
       scenario: opts.scenario,
       port: toPort(opts.port),
-      startClient: !opts.attach,
+      startClient: opts.attach ? false : undefined,
       dryRun: opts.dryRun,
     }),
   );

@@ -1,139 +1,14 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { type Result, err, ok } from '../../domain/index.js';
-import { type BasePlatformOptions, buildEpf, runEnterprise } from '../platform/infobase.js';
-import { type TestClientInfo, cacheDir, listTestClients, startTestClient, stopTestClient } from './clients.js';
+import { type BasePlatformOptions } from '../platform/infobase.js';
+import { type TestClientInfo, listTestClients, startTestClient, stopTestClient } from './clients.js';
 import { type TestPlan } from './feature.js';
+import { findManagerSession, openManager, sendToManager, stopManager } from './manager.js';
+import { type TestRunReport, summarizeReport } from './report.js';
 
 export * from './clients.js';
 export * from './feature.js';
-
-export function resolveTestManagerSourceDir(): string {
-  // Same depth from src/providers/testclient and dist/providers/testclient.
-  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'runtime', 'test-manager');
-}
-
-function listFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = join(dir, entry.name);
-    return entry.isDirectory() ? listFiles(full) : [full];
-  });
-}
-
-/** Builds TestManager.epf once per source revision; later runs reuse the cached file. */
-export async function ensureTestManagerEpf(
-  options: BasePlatformOptions,
-): Promise<Result<{ readonly epfPath: string; readonly built: boolean }>> {
-  const sourceDir = resolveTestManagerSourceDir();
-  const rootXml = join(sourceDir, 'TestManager.xml');
-  if (!existsSync(rootXml)) {
-    return err('NOT_FOUND', `TestManager sources not found: ${rootXml}`);
-  }
-  const hash = createHash('sha256');
-  for (const file of listFiles(sourceDir).sort()) {
-    hash.update(relative(sourceDir, file));
-    hash.update(readFileSync(file));
-  }
-  const epfPath = join(cacheDir('epf'), `TestManager-${hash.digest('hex').slice(0, 16)}.epf`);
-  if (existsSync(epfPath)) return ok({ epfPath, built: false });
-
-  // Build aside and rename, so a parallel or interrupted run never sees a half-written EPF.
-  const buildDir = mkdtempSync(join(cacheDir('epf'), 'build-'));
-  try {
-    const outputPath = join(buildDir, 'TestManager.epf');
-    const res = await buildEpf({ ...options, xmlPath: rootXml, outputPath });
-    if (!res.ok) return res;
-    if (res.value.exitCode !== 0 || !existsSync(outputPath)) {
-      return err('EXECUTION_FAILED', 'Failed to build TestManager.epf', {
-        details: { exitCode: res.value.exitCode, log: res.value.logOutput, stderr: res.value.stderr },
-        remediation: 'Building needs Designer access to the infobase: close other Designer sessions and check credentials.',
-      });
-    }
-    renameSync(outputPath, epfPath);
-    // Builds of older sources are never used again.
-    for (const old of readdirSync(dirname(epfPath))) {
-      if (/^TestManager-[0-9a-f]+\.epf$/.test(old) && join(dirname(epfPath), old) !== epfPath) {
-        rmSync(join(dirname(epfPath), old), { force: true });
-      }
-    }
-    return ok({ epfPath, built: true });
-  } finally {
-    rmSync(buildDir, { recursive: true, force: true });
-  }
-}
-
-export interface StepReport {
-  readonly index: number;
-  readonly action: string;
-  readonly status: 'passed' | 'failed' | 'skipped';
-  readonly text?: string;
-  readonly line?: number;
-  readonly error?: string;
-  readonly data?: unknown;
-  readonly openForms?: readonly string[];
-  readonly messages?: readonly string[];
-  /** Text of the modal question/error window that covered the form when the step failed. */
-  readonly dialog?: string;
-  readonly durationMs?: number;
-}
-
-export interface ScenarioReport {
-  readonly name: string;
-  /** Absent when the manager was interrupted in the middle of the scenario. */
-  readonly status?: 'passed' | 'failed';
-  readonly durationMs?: number;
-  readonly steps: readonly StepReport[];
-}
-
-export interface TestRunReport {
-  readonly ok: boolean;
-  readonly connected: boolean;
-  readonly completed: boolean;
-  readonly error?: string;
-  readonly durationMs?: number;
-  readonly scenarios: readonly ScenarioReport[];
-}
-
-export function summarizeReport(report: TestRunReport) {
-  const steps = report.scenarios.flatMap((s) => s.steps);
-  const count = (status: StepReport['status']) => steps.filter((s) => s.status === status).length;
-  const passed = report.scenarios.filter((s) => s.status === 'passed').length;
-  return {
-    scenarios: report.scenarios.length,
-    scenariosPassed: passed,
-    scenariosFailed: report.scenarios.length - passed,
-    steps: steps.length,
-    stepsPassed: count('passed'),
-    stepsFailed: count('failed'),
-    stepsSkipped: count('skipped'),
-    failures: report.scenarios.flatMap((scenario) =>
-      scenario.steps
-        .filter((s) => s.status === 'failed')
-        .map((s) => ({
-          scenario: scenario.name,
-          action: s.action,
-          text: s.text,
-          line: s.line,
-          error: s.error,
-          openForms: s.openForms,
-          messages: s.messages,
-          dialog: s.dialog,
-        })),
-    ),
-  };
-}
-
-function readReport(path: string): TestRunReport | undefined {
-  if (!existsSync(path)) return undefined;
-  try {
-    return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as TestRunReport;
-  } catch {
-    // The manager was killed while writing.
-    return undefined;
-  }
-}
+export * from './manager.js';
+export * from './report.js';
 
 export interface TestRunOutcome {
   readonly summary: ReturnType<typeof summarizeReport>;
@@ -141,13 +16,14 @@ export interface TestRunOutcome {
   readonly client: { readonly port: number; readonly pid?: number; readonly startedHere: boolean; readonly stopped: boolean };
 }
 
-const MANAGER_STARTUP_TIMEOUT_MS = 60_000;
+interface TargetClient {
+  readonly port?: number;
+  readonly startClient?: boolean;
+}
 
-const SECURITY_WARNING_HINT =
-  'A window blocks the start: usually the 1C security warning about external data processors. ' +
-  'Ask the infobase owner to clear "Защита от опасных действий" for the test user (Конфигуратор → Администрирование → Пользователи), ' +
-  'or to allow this infobase in conf.cfg via DisableUnsafeActionProtection. A login window means wrong or missing credentials; ' +
-  '"непредвиденная ошибка" means the TestManager module does not compile.';
+/** Without an explicit choice a port of a running client means that client: a new one could not take the port. */
+const attaches = ({ port, startClient }: TargetClient) =>
+  startClient === undefined ? port !== undefined && listTestClients().some((c) => c.port === port) : !startClient;
 
 /** Picks the client to attach to when the caller does not want a fresh one. */
 function resolveExistingClient(port?: number): Result<{ port: number; pid?: number }> {
@@ -161,9 +37,59 @@ function resolveExistingClient(port?: number): Result<{ port: number; pid?: numb
   );
 }
 
+/** True when the call goes to a client whose manager is already running. */
+export function hasManagerFor(target: TargetClient): boolean {
+  if (!attaches(target)) return false;
+  const client = resolveExistingClient(target.port);
+  return client.ok && findManagerSession(client.value.port) !== undefined;
+}
+
+export interface TestSessionOptions extends BasePlatformOptions {
+  readonly port?: number;
+  /** Start the manager too. Off by default with startupDialogs: a person may take any time to log in. */
+  readonly manager?: boolean;
+  /** Launch parameter (/C) of the client. */
+  readonly params?: string;
+  /** Let the client show the login, password change and licence windows; without them 1C exits instead. */
+  readonly startupDialogs?: boolean;
+  /** Infobase user of the manager when it differs from the user of the client. */
+  readonly managerUser?: string;
+  readonly managerPassword?: string;
+}
+
+/** The password of the client's user must not be tried for another user. */
+export function managerCredentials(options: TestSessionOptions): Pick<BasePlatformOptions, 'user' | 'password'> {
+  const { user, password, db, managerUser, managerPassword } = options;
+  if (managerUser === undefined) return { user, password: managerPassword ?? password };
+  return { user: managerUser, password: managerPassword ?? (managerUser === db?.user ? db.password : '') };
+}
+
+/** Starts a client and, unless told otherwise, the manager that later calls reuse. */
+export async function startTestSession(
+  options: TestSessionOptions,
+): Promise<Result<TestClientInfo & { readonly ready: boolean; readonly manager?: { readonly pid: number } }>> {
+  const { port, params, startupDialogs = false, manager = !startupDialogs, managerUser, managerPassword, timeoutMs, ...base } = options;
+  const client = await startTestClient({ ...base, port, params, disableStartupDialogs: !startupDialogs, readyTimeoutMs: timeoutMs });
+  if (!client.ok || !manager) return client;
+  const opened = await openManager({ ...base, ...managerCredentials(options) }, client.value.port);
+  if (opened.ok) return ok({ ...client.value, ready: true, manager: { pid: opened.value.pid } });
+  await stopTestClient(client.value.port);
+  return opened;
+}
+
+/** Stops the manager and the client on the port. */
+export async function stopTestSession(port: number) {
+  const session = findManagerSession(port);
+  if (session) await stopManager(session);
+  const client = await stopTestClient(port);
+  // The manager may have been connected to a client started by someone else: that client stays.
+  if (!client.ok && session && client.error.code === 'NOT_FOUND') return ok({ port, stopped: false, managerStopped: true });
+  return client.ok ? ok({ ...client.value, managerStopped: session !== undefined }) : client;
+}
+
 /**
- * Runs a plan in a fresh /TESTMANAGER session against a TestClient.
- * By default a dedicated client is started and stopped; startClient=false attaches to a running one.
+ * Runs a plan against a TestClient through its running TestManager; the manager is started if there is none.
+ * A client started here is stopped afterwards together with its manager, an attached one stays with its manager.
  */
 export async function runTestPlan(
   options: BasePlatformOptions & {
@@ -173,84 +99,43 @@ export async function runTestPlan(
     readonly stopClient?: boolean;
   },
 ): Promise<Result<TestRunOutcome>> {
-  const { plan, port: requestedPort, startClient = true, stopClient = startClient, timeoutMs, ...base } = options;
+  const { plan, port: requestedPort, startClient: startRequested, stopClient, timeoutMs = 600_000, ...base } = options;
+  const startClient = !attaches({ port: requestedPort, startClient: startRequested });
+  const stopAfter = stopClient ?? startClient;
 
-  const existing = startClient ? undefined : resolveExistingClient(requestedPort);
-  if (existing && !existing.ok) return existing;
+  const client: Result<{ port: number; pid?: number }> = startClient
+    ? await startTestClient({ ...base, port: requestedPort })
+    : resolveExistingClient(requestedPort);
+  if (!client.ok) return client;
+  const { port, pid } = client.value;
 
-  const epfRes = await ensureTestManagerEpf(base);
-  if (!epfRes.ok) return epfRes;
-
-  let client: { port: number; pid?: number };
-  if (existing) {
-    client = existing.value;
-  } else {
-    const started: Result<TestClientInfo> = await startTestClient({ ...base, port: requestedPort });
-    if (!started.ok) return started;
-    client = started.value;
-  }
-
-  const runDir = mkdtempSync(join(cacheDir('runs'), 'run-'));
   let stopped = false;
+  let run: Result<TestRunReport>;
   try {
-    const planPath = join(runDir, 'plan.json');
-    const resultPath = join(runDir, 'result.json');
-    writeFileSync(planPath, JSON.stringify({ ...plan, port: client.port }), { encoding: 'utf8', mode: 0o600 });
-
-    // The manager writes the report as soon as its form opens. No file means a modal window blocks the start.
-    const startup = new AbortController();
-    const startupTimer = setTimeout(() => {
-      if (!existsSync(resultPath)) startup.abort(`TestManager did not start in ${MANAGER_STARTUP_TIMEOUT_MS / 1000}s`);
-    }, MANAGER_STARTUP_TIMEOUT_MS);
-
-    const managerRes = await runEnterprise({
-      signal: startup.signal,
-      ...base,
-      testManager: true,
-      execute: epfRes.value.epfPath,
-      params: `${planPath}|${resultPath}`,
-      detach: false,
-      timeoutMs: timeoutMs ?? 600_000,
-    });
-    clearTimeout(startupTimer);
-
-    if (stopClient) stopped = (await stopTestClient(client.port)).ok;
-    const clientInfo = { port: client.port, pid: client.pid, startedHere: startClient, stopped };
-    const report = readReport(resultPath);
-    const summary = report ? summarizeReport(report) : undefined;
-
-    if (!managerRes.ok) {
-      return err(managerRes.error.code, `TestManager was interrupted: ${managerRes.error.message}`, {
-        details: { ...managerRes.error.details, summary, report, client: clientInfo },
-        remediation: report
-          ? 'The report holds the steps finished before the interruption. Increase timeoutMs or fix the step that hangs.'
-          : SECURITY_WARNING_HINT,
-      });
-    }
-    if (!report || !summary) {
-      return err('EXECUTION_FAILED', `TestManager exited before running the plan: ${managerRes.value.logOutput || 'no 1C log output'}`, {
-        details: {
-          exitCode: managerRes.value.exitCode,
-          stderr: managerRes.value.stderr,
-          client: clientInfo,
-        },
-        remediation: 'Check credentials, 1C license, and that the user may open external data processors.',
-      });
-    }
-
-    const outcome: TestRunOutcome = { summary, report, client: clientInfo };
-    if (report.ok && report.completed) return ok(outcome);
-
-    const message = !report.connected
-      ? `TestManager could not connect to TestClient on port ${client.port}: ${report.error ?? 'unknown error'}`
-      : report.error
-        ? `TestManager failed: ${report.error}`
-        : !report.completed
-          ? 'TestManager was closed before the plan finished.'
-          : `${summary.scenariosFailed} of ${summary.scenarios} scenario(s) failed: ${summary.failures[0]?.error ?? ''}`;
-    return err('EXECUTION_FAILED', message, { details: { ...outcome } });
+    const manager = await openManager(base, port);
+    run = manager.ok ? await sendToManager(manager.value, plan.scenarios, timeoutMs) : manager;
   } finally {
-    if (stopClient && !stopped) await stopTestClient(client.port);
-    rmSync(runDir, { recursive: true, force: true });
+    if (stopAfter) stopped = (await stopTestSession(port)).ok;
   }
+
+  const clientInfo = { port, pid, startedHere: startClient, stopped };
+  if (!run.ok) {
+    const report = (run.error.details as { report?: TestRunReport } | undefined)?.report;
+    return err(run.error.code, run.error.message, {
+      details: { ...(run.error.details as object | undefined), summary: report && summarizeReport(report), client: clientInfo },
+      remediation:
+        run.error.remediation ??
+        (report ? 'The report holds the steps finished before the interruption. Increase timeoutMs or fix the step that hangs.' : undefined),
+    });
+  }
+
+  const report = run.value;
+  const outcome: TestRunOutcome = { summary: summarizeReport(report), report, client: clientInfo };
+  if (report.ok && report.completed) return ok(outcome);
+  const message = !report.connected
+    ? `TestManager could not connect to TestClient on port ${port}: ${report.error ?? 'unknown error'}`
+    : report.error
+      ? `TestManager failed: ${report.error}`
+      : `${outcome.summary.scenariosFailed} of ${outcome.summary.scenarios} scenario(s) failed: ${outcome.summary.failures[0]?.error ?? ''}`;
+  return err('EXECUTION_FAILED', message, { details: { ...outcome } });
 }

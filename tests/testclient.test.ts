@@ -130,6 +130,16 @@ test('testclient: a busy port is refused and foreign processes are never stopped
   }
 });
 
+test('testclient: a port taken on IPv4 only is busy', async () => {
+  const server = createServer();
+  await new Promise<void>((r) => server.listen(0, '0.0.0.0', r));
+  try {
+    assert.equal(await isPortFree((server.address() as { port: number }).port), false);
+  } finally {
+    server.close();
+  }
+});
+
 test('testclient: an interrupted scenario is counted as failed', () => {
   const summary = summarizeReport({
     ok: false,

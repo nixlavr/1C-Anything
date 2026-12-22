@@ -21,12 +21,20 @@ export interface BasePlatformOptions {
   readonly disableStartupMessages?: boolean;
 }
 
+/**
+ * The platform takes the rest of the argument after /F or /S as the value, so quotes inside it are not needed.
+ * They are harmful on Windows: Node escapes them, and 1C then looks for the infobase in a wrong folder.
+ */
+export function connectionArg(connection: string): string {
+  return connection.trim().replace(/^(\/[FS])\s*"([^"]*)"$/i, '$1$2');
+}
+
 function appendAuthAndConn(args: string[], options: BasePlatformOptions): Result<void> {
   if (options.ibConnection) {
-    args.push(options.ibConnection);
+    args.push(connectionArg(options.ibConnection));
   } else if (options.db) {
     try {
-      args.push(buildConnectionString(options.db));
+      args.push(connectionArg(buildConnectionString(options.db)));
     } catch (cause) {
       return err('CONFIG_ERROR', 'Invalid database configuration', { cause });
     }
@@ -83,7 +91,8 @@ export async function createInfobase(options: {
 
   const logFile = makeTempLogFile('1ca-createib');
   const targetPath = resolve(options.path);
-  const args = ['CREATEINFOBASE', `File="${targetPath}"`];
+  // See connectionArg: Node escapes inner quotes on Windows.
+  const args = ['CREATEINFOBASE', process.platform === 'win32' ? `File=${targetPath}` : `File="${targetPath}"`];
   if (options.useTemplate) {
     args.push('/UseTemplate', resolve(options.useTemplate));
   }
@@ -335,6 +344,8 @@ export async function runEnterprise(
     readonly thinClient?: boolean;
     readonly url?: string;
     readonly signal?: AbortSignal;
+    /** 1C log of a detached process; a waited-for one gets a temporary log by itself. */
+    readonly logFile?: string;
   },
 ): Promise<Result<RunCommandResult>> {
   const binKind = options.thinClient === false ? 'designer' : 'thinClient';
@@ -344,7 +355,7 @@ export async function runEnterprise(
   }
   if (!binRes.ok) return binRes;
 
-  const logFile = options.detach ? undefined : makeTempLogFile('1ca-enterprise');
+  const logFile = options.logFile ?? (options.detach ? undefined : makeTempLogFile('1ca-enterprise'));
   const args: string[] = ['ENTERPRISE'];
   const authRes = appendAuthAndConn(args, options);
   if (!authRes.ok) return authRes;

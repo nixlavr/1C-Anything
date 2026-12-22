@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, uptime } from 'node:os';
 import { join } from 'node:path';
 import { type Result, err, ok } from '../../domain/index.js';
 import { type BasePlatformOptions, runEnterprise } from '../platform/infobase.js';
 
 export const DEFAULT_TESTCLIENT_PORT = 48111;
 const PORT_SCAN_RANGE = 200;
+const RESERVATION_MS = 60_000;
 
 export interface TestClientInfo {
   readonly pid: number;
@@ -28,19 +29,46 @@ export function cacheDir(...segments: string[]): string {
 
 const recordPath = (port: number) => join(cacheDir('clients'), `${port}.json`);
 
-/** Guards against PID reuse: on Linux the process must still be a TestClient on the recorded port. */
-function isOurClient(client: TestClientInfo): boolean {
+/**
+ * Guards against PID reuse: a record older than the last boot is dead, and on Linux the process must
+ * still have the arguments it was started with.
+ */
+export function isRecordedProcess(
+  record: { readonly pid: number; readonly startedAt: string },
+  expectedArgs: readonly string[],
+): boolean {
+  const bootedAt = Date.now() - uptime() * 1000;
+  if (Date.parse(record.startedAt) < bootedAt - 60_000) return false;
   try {
-    process.kill(client.pid, 0);
+    process.kill(record.pid, 0);
   } catch {
     return false;
   }
   if (process.platform !== 'linux') return true;
   try {
-    const args = readFileSync(`/proc/${client.pid}/cmdline`, 'utf8').split('\0');
-    return args.includes('/TESTCLIENT') && args[args.indexOf('-TPort') + 1] === String(client.port);
+    const args = readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').split('\0');
+    return expectedArgs.every((arg) => args.includes(arg));
   } catch {
     return false;
+  }
+}
+
+const isOurClient = (client: TestClientInfo) => isRecordedProcess(client, ['/TESTCLIENT', '-TPort', String(client.port)]);
+
+/** Ends a process started by this toolkit and waits until it is gone. */
+export async function terminateProcess(pid: number, isRunning: () => boolean): Promise<void> {
+  try {
+    process.kill(pid, 'SIGTERM');
+    const deadline = Date.now() + 5000;
+    while (isRunning()) {
+      if (Date.now() > deadline) {
+        process.kill(pid, 'SIGKILL');
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') throw cause;
   }
 }
 
@@ -64,23 +92,55 @@ export function listTestClients(): TestClientInfo[] {
   return alive.sort((a, b) => a.port - b.port);
 }
 
-export function isPortFree(port: number): Promise<boolean> {
+function canListen(port: number, host?: string): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
     server.once('error', () => resolve(false));
-    server.listen({ port, exclusive: true }, () => server.close(() => resolve(true)));
+    server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(true)));
   });
+}
+
+/** Windows lets a dual-stack socket take a port that 1C already listens on, so IPv4 is checked separately. */
+export async function isPortFree(port: number): Promise<boolean> {
+  return (await canListen(port)) && (await canListen(port, '0.0.0.0'));
+}
+
+const reservationPath = (port: number) => join(cacheDir('clients'), `${port}.starting`);
+const releasePort = (port: number) => rmSync(reservationPath(port), { force: true });
+
+/** A client takes seconds to open its port; until then the reservation keeps parallel starts off it. */
+function reservePort(port: number): boolean {
+  const path = reservationPath(port);
+  try {
+    if (Date.now() - statSync(path).mtimeMs > RESERVATION_MS) rmSync(path, { force: true });
+  } catch {
+    // not reserved
+  }
+  if (listTestClients().some((c) => c.port === port)) return false;
+  try {
+    writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function takePort(port: number): Promise<boolean> {
+  if (!reservePort(port)) return false;
+  if (await isPortFree(port)) return true;
+  releasePort(port);
+  return false;
 }
 
 async function pickPort(requested?: number): Promise<Result<number>> {
   if (requested !== undefined) {
-    if (await isPortFree(requested)) return ok(requested);
+    if (await takePort(requested)) return ok(requested);
     return err('INVALID_INPUT', `Port ${requested} is already in use.`, {
       remediation: 'Stop the process on that port (tc_status / tc_stop), choose another port, or omit "port".',
     });
   }
   for (let port = DEFAULT_TESTCLIENT_PORT; port < DEFAULT_TESTCLIENT_PORT + PORT_SCAN_RANGE; port++) {
-    if (await isPortFree(port)) return ok(port);
+    if (await takePort(port)) return ok(port);
   }
   return err('EXECUTION_FAILED', `No free TestClient port in ${DEFAULT_TESTCLIENT_PORT}+${PORT_SCAN_RANGE}.`);
 }
@@ -100,17 +160,32 @@ function isListening(port: number): boolean {
   );
 }
 
+const clientLogPath = (port: number) => join(cacheDir('clients'), `${port}.log`);
+
+/** The error for a client that closed during the start, with the reason 1C wrote to its log. */
+export function clientExited(port: number, pid: number): Result<never> {
+  const path = clientLogPath(port);
+  const log = existsSync(path) ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '').trim() : '';
+  return err('EXECUTION_FAILED', `TestClient exited before it started listening: ${log || 'no 1C log output'}`, {
+    details: { pid, port },
+    remediation: 'Check credentials, 1C license, that no Designer locks the infobase, and that DISPLAY is available.',
+  });
+}
+
 export async function startTestClient(
-  options: BasePlatformOptions & { readonly port?: number; readonly readyTimeoutMs?: number },
+  options: BasePlatformOptions & { readonly port?: number; readonly readyTimeoutMs?: number; readonly params?: string },
 ): Promise<Result<TestClientInfo & { readonly ready: boolean }>> {
   const portRes = await pickPort(options.port);
   if (!portRes.ok) return portRes;
   const port = portRes.value;
 
-  const res = await runEnterprise({ ...options, testClient: true, testClientPort: port, detach: true });
-  if (!res.ok) return res;
-  const pid = res.value.pid;
-  if (!pid) return err('EXECUTION_FAILED', 'TestClient process has no PID.');
+  rmSync(clientLogPath(port), { force: true });
+  const res = await runEnterprise({ ...options, testClient: true, testClientPort: port, detach: true, logFile: clientLogPath(port) });
+  const pid = res.ok ? res.value.pid : undefined;
+  if (!pid) {
+    releasePort(port);
+    return res.ok ? err('EXECUTION_FAILED', 'TestClient process has no PID.') : res;
+  }
 
   const client: TestClientInfo = {
     pid,
@@ -118,9 +193,11 @@ export async function startTestClient(
     startedAt: new Date().toISOString(),
     ...(options.db ? { infobase: options.db.id } : {}),
   };
+  // From here on the record of the live process holds the port.
   writeFileSync(recordPath(port), JSON.stringify(client), { encoding: 'utf8', mode: 0o600 });
+  releasePort(port);
 
-  // Other platforms have no cheap listener table; there the manager's own connect retries cover startup.
+  // Other platforms have no cheap listener table; there connecting the manager shows that the client is up.
   if (process.platform !== 'linux') return ok({ ...client, ready: false });
 
   const deadline = Date.now() + (options.readyTimeoutMs ?? 60_000);
@@ -130,10 +207,7 @@ export async function startTestClient(
       process.kill(pid, 0);
     } catch {
       rmSync(recordPath(port), { force: true });
-      return err('EXECUTION_FAILED', 'TestClient exited before it started listening.', {
-        details: { pid, port },
-        remediation: 'Check credentials, 1C license, that no Designer locks the infobase, and that DISPLAY is available.',
-      });
+      return clientExited(port, pid);
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -150,20 +224,15 @@ export async function stopTestClient(port: number): Promise<Result<TestClientInf
     });
   }
   try {
-    process.kill(client.pid, 'SIGTERM');
-    const deadline = Date.now() + 5000;
-    while (isOurClient(client)) {
-      if (Date.now() > deadline) {
-        process.kill(client.pid, 'SIGKILL');
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    await terminateProcess(client.pid, () => isOurClient(client));
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') {
-      return err('EXECUTION_FAILED', `Failed to stop TestClient on port ${port}`, { cause });
-    }
+    return err('EXECUTION_FAILED', `Failed to stop TestClient on port ${port}`, { cause });
   }
   rmSync(recordPath(port), { force: true });
+  try {
+    rmSync(clientLogPath(port), { force: true });
+  } catch {
+    // Windows may hold the log for a moment; the next start on the port removes it.
+  }
   return ok({ ...client, stopped: true });
 }
