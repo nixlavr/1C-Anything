@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { type Result, err, ok } from '../../domain/index.js';
 
 export interface DiscoveredBinary {
   readonly name: string;
@@ -118,6 +119,50 @@ export function discover1CBinary(
 
   const { bins } = find1CVersionsFromFs();
   return findBinaryInDirs(bins, names);
+}
+
+/** A 1C platform the user pointed at, as a value for `v8path` / `V8PATH`. */
+export interface PlatformLocation {
+  /** The value to store: the folder with the binaries, or an `ibcmd` file to route every operation through it. */
+  readonly v8path: string;
+  readonly designer?: string;
+  readonly thinClient?: string;
+  readonly ibcmd?: string;
+  /** Taken from the path (`8.3.27.2342`), when it has one. */
+  readonly version?: string;
+}
+
+/**
+ * Turns a path the user typed into a `v8path`: the folder with 1cv8 / 1cv8c / ibcmd, the version folder above
+ * its `bin` (`C:\1cv8\8.3.27.2342` → `…\bin`), or one of the binaries. 1cv8 and 1cv8c give their folder, so
+ * that both clients are found; ibcmd stays a file, which sends every operation through ibcmd.
+ */
+export function resolvePlatformPath(input: string, platform: NodeJS.Platform = process.platform): Result<PlatformLocation> {
+  const exe = platform === 'win32' ? '.exe' : '';
+  const names = { designer: `1cv8${exe}`, thinClient: `1cv8c${exe}`, ibcmd: `ibcmd${exe}` } as const;
+  const path = resolve(input.trim().replace(/^["']|["']$/g, ''));
+  const remediation = `Pass the folder that holds ${names.designer} and ${names.thinClient}, e.g. ${
+    platform === 'win32' ? 'C:\\Program Files\\1cv8\\8.3.27.2342\\bin' : '/opt/1cv8/x86_64/8.3.27.2342'
+  }.`;
+  if (!input.trim() || !existsSync(path)) return err('NOT_FOUND', `1C platform path not found: ${path}`, { remediation });
+
+  const version = /(\d+\.\d+\.\d+\.\d+)/.exec(path)?.[1];
+  const inDir = (dir: string): Omit<PlatformLocation, 'v8path' | 'version'> => {
+    const found = (name: string) => (existsSync(join(dir, name)) ? join(dir, name) : undefined);
+    return { designer: found(names.designer), thinClient: found(names.thinClient), ibcmd: found(names.ibcmd) };
+  };
+
+  if (statSync(path).isFile()) {
+    const file = basename(path).toLowerCase();
+    if (file === names.ibcmd) return ok({ v8path: path, ibcmd: path, version });
+    if (file === names.designer || file === names.thinClient) return ok({ v8path: dirname(path), ...inDir(dirname(path)), version });
+    return err('INVALID_INPUT', `Not a 1C platform binary: ${path}`, { remediation });
+  }
+  for (const dir of [path, join(path, 'bin')]) {
+    const bins = inDir(dir);
+    if (bins.designer || bins.thinClient || bins.ibcmd) return ok({ v8path: dir, ...bins, version });
+  }
+  return err('NOT_FOUND', `No ${names.designer}, ${names.thinClient} or ${names.ibcmd} in ${path} or its bin folder.`, { remediation });
 }
 
 export function discoverEnvironment(explicitV8Path?: string): PlatformEnvironment {

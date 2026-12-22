@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Result, err, ok } from '../domain/index.js';
@@ -19,13 +20,61 @@ export const SKILL_PLATFORM_DIRS: Record<string, string> = {
   agents: '.agents/skills',
 };
 
-export const MCP_AGENT_CONFIGS: Record<string, { file: string; format: 'mcpServers' | 'vscode' | 'opencode' }> = {
+export type McpConfigFormat = 'mcpServers' | 'vscode' | 'opencode';
+
+export const MCP_AGENT_CONFIGS: Record<string, { file: string; format: McpConfigFormat }> = {
   'claude-code': { file: '.mcp.json', format: 'mcpServers' },
   cursor: { file: '.cursor/mcp.json', format: 'mcpServers' },
   gemini: { file: '.gemini/settings.json', format: 'mcpServers' },
   vscode: { file: '.vscode/mcp.json', format: 'vscode' },
   opencode: { file: 'opencode.json', format: 'opencode' },
 };
+
+/** Where an agent keeps its MCP servers and skills for every project of the user. */
+export interface GlobalAgentTarget {
+  readonly mcpFile: string;
+  readonly format: McpConfigFormat;
+  readonly skillsDir: string;
+  /** Recorded in the skills manifest. */
+  readonly skillsPlatform: string;
+}
+
+export function globalAgentTarget(
+  agent: string,
+  home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): GlobalAgentTarget | undefined {
+  const xdgConfig = env.XDG_CONFIG_HOME || join(home, '.config');
+  switch (agent) {
+    case 'claude-code':
+      // User scope of `claude mcp add --scope user`.
+      return { mcpFile: join(home, '.claude.json'), format: 'mcpServers', skillsDir: join(home, '.claude', 'skills'), skillsPlatform: 'claude-code' };
+    case 'cursor':
+      return { mcpFile: join(home, '.cursor', 'mcp.json'), format: 'mcpServers', skillsDir: join(home, '.cursor', 'skills'), skillsPlatform: 'cursor' };
+    case 'gemini':
+      return { mcpFile: join(home, '.gemini', 'settings.json'), format: 'mcpServers', skillsDir: join(home, '.gemini', 'skills'), skillsPlatform: 'gemini' };
+    case 'vscode': {
+      // "MCP: Open User Configuration" — mcp.json in the user profile; personal skills of Copilot.
+      const userDir =
+        platform === 'win32'
+          ? join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'Code', 'User')
+          : platform === 'darwin'
+            ? join(home, 'Library', 'Application Support', 'Code', 'User')
+            : join(xdgConfig, 'Code', 'User');
+      return { mcpFile: join(userDir, 'mcp.json'), format: 'vscode', skillsDir: join(home, '.copilot', 'skills'), skillsPlatform: 'copilot' };
+    }
+    case 'opencode':
+      return {
+        mcpFile: join(xdgConfig, 'opencode', 'opencode.json'),
+        format: 'opencode',
+        skillsDir: join(xdgConfig, 'opencode', 'skills'),
+        skillsPlatform: 'opencode',
+      };
+    default:
+      return undefined;
+  }
+}
 
 const MANIFEST_NAME = '.1ca-skills.json';
 
@@ -57,12 +106,19 @@ export function installSkills(
       details: { supported: Object.keys(SKILL_PLATFORM_DIRS) },
     });
   }
+  return installSkillsInto(resolve(projectDir, relDir), platform);
+}
+
+/** Copies the bundled skills into a skills folder (a project's or the user's) and records them in its manifest. */
+export function installSkillsInto(
+  targetDir: string,
+  platform: string,
+): Result<{ readonly platform: string; readonly targetDir: string; readonly installed: readonly string[] }> {
   const sourceDir = join(resolvePackageRoot(), 'skills');
   if (!existsSync(sourceDir)) {
     return err('NOT_FOUND', `Bundled skills directory not found: ${sourceDir}`);
   }
 
-  const targetDir = resolve(projectDir, relDir);
   mkdirSync(targetDir, { recursive: true });
 
   const skills = listBundledSkills();
@@ -139,6 +195,7 @@ export function registerMcpForAgent(
   agent: string,
   projectDir: string = process.cwd(),
   launcher: McpLauncher = mcpLauncher(),
+  env: Readonly<Record<string, string>> = {},
 ): Result<{ readonly agent: string; readonly configPath: string; readonly backupPath?: string; readonly entry: Record<string, unknown> }> {
   const spec = MCP_AGENT_CONFIGS[agent];
   if (!spec) {
@@ -146,41 +203,73 @@ export function registerMcpForAgent(
       details: { supported: Object.keys(MCP_AGENT_CONFIGS) },
     });
   }
+  const res = writeMcpServerEntry(resolve(projectDir, spec.file), spec.format, launcher, env);
+  return res.ok ? ok({ agent, ...res.value }) : res;
+}
 
-  const configPath = resolve(projectDir, spec.file);
+/** The `1c-anything` server section of an MCP config in any of the formats, or undefined. */
+export function mcpServersSection(config: Record<string, unknown>, format: McpConfigFormat): Record<string, unknown> | undefined {
+  const section = format === 'vscode' ? config.servers : format === 'opencode' ? config.mcp : config.mcpServers;
+  return section && typeof section === 'object' ? (section as Record<string, unknown>) : undefined;
+}
+
+/** Environment variables of an MCP server entry: `env`, or `environment` in OpenCode. */
+export function mcpEntryEnv(entry: unknown, format: McpConfigFormat): Record<string, string> {
+  const raw = (entry as Record<string, unknown> | undefined)?.[format === 'opencode' ? 'environment' : 'env'];
+  if (!raw || typeof raw !== 'object') return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
+}
+
+/**
+ * Adds or replaces the `1c-anything` server in an MCP config file, keeping everything else in it (the file is
+ * also kept as .bak). Variables the entry already has stay unless `env` sets them again, so running setup
+ * again without --v8path keeps the platform chosen before.
+ */
+export function writeMcpServerEntry(
+  configPath: string,
+  format: McpConfigFormat,
+  launcher: McpLauncher = mcpLauncher(),
+  env: Readonly<Record<string, string>> = {},
+): Result<{ readonly configPath: string; readonly backupPath?: string; readonly entry: Record<string, unknown> }> {
   mkdirSync(dirname(configPath), { recursive: true });
 
   let existing: Record<string, unknown> = {};
   let backupPath: string | undefined;
   if (existsSync(configPath)) {
     const raw = readFileSync(configPath, 'utf8');
-    backupPath = `${configPath}.bak`;
-    writeFileSync(backupPath, raw, 'utf8');
     try {
-      existing = JSON.parse(raw) as Record<string, unknown>;
+      existing = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
     } catch (cause) {
       return err('CONFIG_ERROR', `Existing config is not valid JSON: ${configPath}`, { cause });
     }
+    backupPath = `${configPath}.bak`;
+    writeFileSync(backupPath, raw, 'utf8');
   }
 
-  const serverEntry = { command: launcher.command, args: [...launcher.args] };
+  const section = mcpServersSection(existing, format) ?? {};
+  const mergedEnv = { ...mcpEntryEnv(section['1c-anything'], format), ...env };
+  const withEnv = Object.keys(mergedEnv).length > 0;
+  let entry: Record<string, unknown>;
   let updated: Record<string, unknown>;
-  if (spec.format === 'vscode') {
-    const servers = (existing.servers as Record<string, unknown> | undefined) ?? {};
-    updated = { ...existing, servers: { ...servers, '1c-anything': { type: 'stdio', ...serverEntry } } };
-  } else if (spec.format === 'opencode') {
-    const mcp = (existing.mcp as Record<string, unknown> | undefined) ?? {};
-    updated = {
-      ...existing,
-      mcp: { ...mcp, '1c-anything': { type: 'local', command: [launcher.command, ...launcher.args], enabled: true } },
-    };
+  if (format === 'vscode') {
+    entry = { type: 'stdio', command: launcher.command, args: [...launcher.args], ...(withEnv ? { env: mergedEnv } : {}) };
+    updated = { ...existing, servers: { ...section, '1c-anything': entry } };
+  } else if (format === 'opencode') {
+    entry = { type: 'local', command: [launcher.command, ...launcher.args], enabled: true, ...(withEnv ? { environment: mergedEnv } : {}) };
+    updated = { ...existing, mcp: { ...section, '1c-anything': entry } };
   } else {
-    const mcpServers = (existing.mcpServers as Record<string, unknown> | undefined) ?? {};
-    updated = { ...existing, mcpServers: { ...mcpServers, '1c-anything': serverEntry } };
+    entry = { command: launcher.command, args: [...launcher.args], ...(withEnv ? { env: mergedEnv } : {}) };
+    updated = { ...existing, mcpServers: { ...section, '1c-anything': entry } };
   }
 
   writeFileSync(configPath, JSON.stringify(updated, null, 2) + '\n', 'utf8');
-  return ok({ agent, configPath, backupPath, entry: serverEntry });
+  return ok({ configPath, backupPath, entry });
+}
+
+/** The `1c-anything` entry of an MCP config file, if the file has one. */
+export function readMcpServerEntry(configPath: string, format: McpConfigFormat): unknown {
+  const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+  return mcpServersSection(config, format)?.['1c-anything'];
 }
 
 const STANDARDS_BLOCK_START = '<!-- 1c-anything:standards:start -->';

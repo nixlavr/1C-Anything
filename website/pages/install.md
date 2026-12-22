@@ -20,21 +20,24 @@ description: Как поставить 1C-Anything, подключить MCP-с�
 npx 1c-anything@latest setup              # план, вопрос «Apply this plan?», установка и проверка
 npx 1c-anything@latest setup --dry-run    # только план
 npx 1c-anything@latest setup --verify     # проверить готовую установку
+npx 1c-anything@latest setup --global     # для всех проектов: пользовательский конфиг агента
+npx 1c-anything@latest setup --v8path "C:\Program Files\1cv8\8.3.27.2342"   # платформа 1С не в стандартной папке
 ```
 
 `setup` делает четыре вещи:
 
 | Шаг | Что происходит | Отключить |
 |---|---|---|
-| MCP-сервер | запись `1c-anything` в конфиг агента, прежний файл сохраняется как `.bak`; агент запускает `npx -y 1c-anything@<версия> mcp` | — |
+| MCP-сервер | запись `1c-anything` в конфиг агента, прежний файл сохраняется как `.bak`; агент запускает `npx -y 1c-anything@<версия> mcp`, с `--v8path` — с переменной `V8PATH` | — |
 | Навыки | {{count.skills}} `SKILL.md` в папку навыков агента | `--no-skills` |
 | BSL Language Server | последний релиз с GitHub (около 170 МБ, sha256 сверяется, Java внутри) в `~/.cache/1c-anything/bsl-ls` | `--no-bsl` |
 | Проверка | конфиг читается, сервер отвечает по stdio со всеми {{count.tools}} инструментами, навыки на месте, линтер запускается, найдена ли платформа 1С | — |
 
 ```text План установки (без терминала агент видит этот текст)
 1C-Anything 0.1.0 setup plan
-  Agent:   claude-code (detected by CLAUDECODE; another one: --agent claude-code|cursor|gemini|vscode|opencode)
-  Project: /home/dev/erp
+  Agent:    claude-code (detected by CLAUDECODE; another one: --agent claude-code|cursor|gemini|vscode|opencode)
+  Project:  /home/dev/erp (every project: --global)
+  Platform: 8.3.27.1688 /opt/1cv8/x86_64/8.3.27.1688/1cv8, /opt/1cv8/x86_64/8.3.27.1688/1cv8c (found in PATH or the standard folders)
 
   1. Register the 1c-anything MCP server
      → /home/dev/erp/.mcp.json
@@ -65,6 +68,18 @@ Verification
 
 Агент определяется сам: по переменным окружения (Claude Code, Cursor, Gemini CLI, OpenCode), затем по файлам в проекте. Другой агент задаётся явно: `--agent cursor`.
 
+### Для всех проектов {#global}
+
+По умолчанию `setup` подключает 1C-Anything к одному проекту — текущей папке или `--project-dir`. С `--global` MCP-сервер и навыки пишутся в пользовательский конфиг агента и работают во всех проектах (пути — в таблице [ниже](#manual)). Для Claude Code это то же, что `claude mcp add --scope user`: запись в `~/.claude.json` и навыки в `~/.claude/skills`. `--global` и `--project-dir` вместе не используются.
+
+### Путь к платформе {#v8path}
+
+Платформа 1С ищется в `PATH` и стандартных папках (см. ниже). Если она в другом месте, укажите её в `--v8path`: папку с `1cv8` и `1cv8c`, папку версии над её `bin` (`C:\1cv8\8.3.27.2342` → `…\bin`) или сам файл. Путь проверяется до установки и записывается в MCP-сервер как переменная `V8PATH`, поэтому его видят `env_doctor`, работа с базами и тесты в любом проекте. Повторный `setup` без `--v8path` сохраняет записанный путь. В терминале, если платформа не найдена, `setup` спросит путь сам (Enter — пропустить).
+
+```bash
+npx 1c-anything@latest setup --global --v8path "D:\1cv8\8.3.27.2342"
+```
+
 ### Windows {#windows}
 
 Поставьте Node.js 22 LTS с [nodejs.org](https://nodejs.org/) или `winget install OpenJS.NodeJS.LTS`, откройте PowerShell в папке проекта:
@@ -73,7 +88,7 @@ Verification
 npx 1c-anything@latest setup
 ```
 
-Для Windows MCP-сервер записывается как `cmd /c npx -y 1c-anything@<версия> mcp`. Платформа ищется в `PATH`, затем в `C:\Program Files\1cv8` и `C:\Program Files (x86)\1cv8`; другой путь задаётся в `v8path` файла `.v8-project.json`.
+Для Windows MCP-сервер записывается как `cmd /c npx -y 1c-anything@<версия> mcp`. Платформа ищется в `PATH`, затем в `C:\Program Files\1cv8` и `C:\Program Files (x86)\1cv8`; другой путь задаётся в [`--v8path`](#v8path) или в `v8path` файла `.v8-project.json`.
 
 ### Linux {#linux}
 
@@ -81,7 +96,7 @@ Node.js 22 из пакетов дистрибутива, [NodeSource](https://gi
 
 ### macOS {#macos}
 
-`brew install node@22`. На macOS платформа 1С ищется только в `PATH`: укажите папку с `1cv8` и `1cv8c` в `v8path` файла `.v8-project.json` или в переменной `V8PATH`.
+`brew install node@22`. На macOS платформа 1С ищется только в `PATH`: укажите папку с `1cv8` и `1cv8c` в [`--v8path`](#v8path), в `v8path` файла `.v8-project.json` или в переменной `V8PATH`.
 
 ## Из исходников {#from-source}
 
@@ -99,13 +114,13 @@ cd /path/to/my-1c-project
 
 Куда `setup` пишет для каждого агента:
 
-| Агент | Файл MCP | Навыки |
-|---|---|---|
-| Claude Code | `.mcp.json` | `.claude/skills` |
-| Cursor | `.cursor/mcp.json` | `.cursor/skills` |
-| Gemini CLI | `.gemini/settings.json` | `.gemini/skills` |
-| VS Code | `.vscode/mcp.json` | `.agents/skills` (для Copilot: `1ca skills install copilot`) |
-| OpenCode | `opencode.json` | `.opencode/skills` |
+| Агент | Файл MCP | Навыки | С `--global` |
+|---|---|---|---|
+| Claude Code | `.mcp.json` | `.claude/skills` | `~/.claude.json`, `~/.claude/skills` |
+| Cursor | `.cursor/mcp.json` | `.cursor/skills` | `~/.cursor/mcp.json`, `~/.cursor/skills` |
+| Gemini CLI | `.gemini/settings.json` | `.gemini/skills` | `~/.gemini/settings.json`, `~/.gemini/skills` |
+| VS Code | `.vscode/mcp.json` | `.agents/skills` (для Copilot: `1ca skills install copilot`) | `mcp.json` профиля (`%APPDATA%\Code\User`, `~/Library/Application Support/Code/User`, `~/.config/Code/User`), `~/.copilot/skills` |
+| OpenCode | `opencode.json` | `.opencode/skills` | `~/.config/opencode/opencode.json`, `~/.config/opencode/skills` |
 
 Навыки отдельно, в том числе для Codex, Windsurf, Cline, Roo, Kilo, Kiro, Augment и общего каталога `.agents`:
 

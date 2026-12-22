@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { applySetup, detectAgent, formatPlan, planSetup, verifySetup } from '../src/application/install.js';
-import { mcpLauncher, packageVersion } from '../src/application/setup.js';
+import { globalAgentTarget, mcpLauncher, packageVersion } from '../src/application/setup.js';
 import { TOOL_REGISTRY } from '../src/contracts/index.js';
+import { resolvePlatformPath } from '../src/providers/platform/discovery.js';
+
+const EXE = process.platform === 'win32' ? '.exe' : '';
+
+/** A fake 1C platform: <root>/8.3.27.2342/bin with empty 1cv8 and 1cv8c. */
+function fakePlatform(root: string): { readonly version: string; readonly bin: string } {
+  const version = join(root, '8.3.27.2342');
+  const bin = join(version, 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const name of ['1cv8', '1cv8c']) writeFileSync(join(bin, `${name}${EXE}`), '');
+  return { version, bin };
+}
 
 test('setup: the agent comes from its environment, then from the project', () => {
   const dir = mkdtempSync(join(tmpdir(), '1ca-detect-'));
@@ -64,5 +76,104 @@ test('setup: plan, apply and verify in an empty project', async () => {
     assert.equal(byId.bsl, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('setup: a typed platform path becomes the folder with 1cv8 and 1cv8c', () => {
+  const dir = mkdtempSync(join(tmpdir(), '1ca-v8path-'));
+  try {
+    const { version, bin } = fakePlatform(dir);
+    for (const input of [bin, version, join(bin, `1cv8${EXE}`), ` "${version}" `]) {
+      const res = resolvePlatformPath(input);
+      assert.ok(res.ok, `${input}: ${res.ok ? '' : res.error.message}`);
+      assert.equal(res.value.v8path, bin);
+      assert.equal(res.value.designer, join(bin, `1cv8${EXE}`));
+      assert.equal(res.value.thinClient, join(bin, `1cv8c${EXE}`));
+      assert.equal(res.value.version, '8.3.27.2342');
+    }
+    const ibcmd = join(bin, `ibcmd${EXE}`);
+    writeFileSync(ibcmd, '');
+    assert.deepEqual(resolvePlatformPath(ibcmd), { ok: true, value: { v8path: ibcmd, ibcmd, version: '8.3.27.2342' } });
+
+    const missing = resolvePlatformPath(join(dir, 'nope'));
+    assert.equal(missing.ok, false);
+    assert.equal(missing.ok ? '' : missing.error.code, 'NOT_FOUND');
+    assert.equal(resolvePlatformPath(dir).ok, false, 'a folder without the binaries is refused');
+    assert.equal(resolvePlatformPath('').ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('setup: --global targets the user-level config of each agent', () => {
+  const home = join('/home', 'u');
+  assert.deepEqual(globalAgentTarget('claude-code', home, 'linux', {}), {
+    mcpFile: join(home, '.claude.json'),
+    format: 'mcpServers',
+    skillsDir: join(home, '.claude', 'skills'),
+    skillsPlatform: 'claude-code',
+  });
+  assert.equal(globalAgentTarget('cursor', home, 'linux', {})?.mcpFile, join(home, '.cursor', 'mcp.json'));
+  assert.equal(globalAgentTarget('gemini', home, 'linux', {})?.skillsDir, join(home, '.gemini', 'skills'));
+  assert.equal(globalAgentTarget('vscode', home, 'linux', {})?.mcpFile, join(home, '.config', 'Code', 'User', 'mcp.json'));
+  assert.equal(globalAgentTarget('vscode', home, 'darwin', {})?.mcpFile, join(home, 'Library', 'Application Support', 'Code', 'User', 'mcp.json'));
+  assert.equal(globalAgentTarget('vscode', home, 'win32', { APPDATA: join(home, 'Roaming') })?.mcpFile, join(home, 'Roaming', 'Code', 'User', 'mcp.json'));
+  assert.equal(globalAgentTarget('vscode', home, 'linux', {})?.skillsDir, join(home, '.copilot', 'skills'));
+  assert.equal(globalAgentTarget('opencode', home, 'linux', { XDG_CONFIG_HOME: join(home, 'cfg') })?.mcpFile, join(home, 'cfg', 'opencode', 'opencode.json'));
+  assert.equal(globalAgentTarget('nope', home), undefined);
+});
+
+test('setup: --global with --v8path writes the user-level config, keeps it on the next run and verifies the platform', async () => {
+  const home = mkdtempSync(join(tmpdir(), '1ca-home-'));
+  try {
+    const { version, bin } = fakePlatform(join(home, 'platforms'));
+    const userConfig = join(home, '.claude.json');
+    writeFileSync(userConfig, JSON.stringify({ numStartups: 3, mcpServers: { other: { command: 'echo' } } }), 'utf8');
+
+    assert.equal(planSetup({ agent: 'claude-code', global: true, projectDir: home, home }).ok, false, '--global excludes --project-dir');
+    const bad = planSetup({ agent: 'claude-code', global: true, home, v8path: join(home, 'nope') });
+    assert.equal(bad.ok, false, 'a wrong --v8path stops the plan');
+
+    const planned = planSetup({ agent: 'claude-code', global: true, home, v8path: version, bsl: false });
+    assert.ok(planned.ok, planned.ok ? '' : planned.error.message);
+    const plan = planned.value;
+    assert.equal(plan.scope, 'global');
+    assert.equal(plan.mcpConfig.file, userConfig);
+    assert.equal(plan.skillsDir, join(home, '.claude', 'skills'));
+    assert.equal(plan.v8path, bin);
+    assert.deepEqual([plan.platform.found, plan.platform.source, plan.platform.version], [true, '--v8path', '8.3.27.2342']);
+    assert.match(plan.applyCommand, /setup --agent claude-code --global --no-bsl --yes --v8path /);
+    assert.doesNotMatch(plan.applyCommand, /--project-dir/);
+    const text = formatPlan(plan);
+    assert.match(text, /Scope: +every project of this user/);
+    assert.match(text, /Platform: 8\.3\.27\.2342 .*1cv8/);
+    assert.match(text, /env V8PATH=/);
+
+    const steps = await applySetup(plan);
+    assert.deepEqual(steps.map((s) => [s.id, s.ok]), [['mcp', true], ['skills', true]]);
+    const written = JSON.parse(readFileSync(userConfig, 'utf8'));
+    assert.equal(written.numStartups, 3, 'the rest of the user config is kept');
+    assert.ok(written.mcpServers.other, 'other MCP servers are kept');
+    assert.deepEqual(written.mcpServers['1c-anything'].env, { V8PATH: bin });
+    assert.ok(existsSync(`${userConfig}.bak`));
+    assert.ok(existsSync(join(home, '.claude', 'skills', '1c-anything', 'SKILL.md')));
+
+    const checks = await verifySetup(plan, TOOL_REGISTRY.length, { bsl: false });
+    const byId = Object.fromEntries(checks.map((c) => [c.id, c]));
+    assert.equal(byId['mcp-config'].ok, true, byId['mcp-config'].detail);
+    assert.match(byId['mcp-config'].detail, /V8PATH=/);
+    assert.equal(byId['mcp-server'].ok, true, byId['mcp-server'].detail);
+    assert.equal(byId.skills.ok, true, byId.skills.detail);
+    assert.equal(byId.platform.ok, true, byId.platform.detail);
+    assert.ok(byId.platform.detail.includes(join(bin, `1cv8${EXE}`)), byId.platform.detail);
+
+    // Running setup again without --v8path keeps the platform registered before.
+    const again = planSetup({ agent: 'claude-code', global: true, home, bsl: false, skills: false, env: {} });
+    assert.ok(again.ok);
+    assert.deepEqual([again.value.platform.found, again.value.platform.source, again.value.v8path], [true, 'MCP config', undefined]);
+    await applySetup(again.value);
+    assert.deepEqual(JSON.parse(readFileSync(userConfig, 'utf8')).mcpServers['1c-anything'].env, { V8PATH: bin });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

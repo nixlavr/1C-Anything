@@ -92,6 +92,12 @@ program
   )
   .option('--agent <agent>', `Agent (${SETUP_AGENTS.join(', ')}); detected when omitted`)
   .option('--project-dir <dir>', 'Project to set up (default: current directory)')
+  .option('--global', "Set up every project of this user: the agent's user-level MCP config and skills folder")
+  .option(
+    '--v8path <path>',
+    '1C platform: the folder with 1cv8 and 1cv8c, the version folder above its bin, or a binary; passed to the MCP server as V8PATH. ' +
+      'Asked for in a terminal when the platform is not found',
+  )
   .option('--yes', 'Apply the plan without asking')
   .option('--dry-run', 'Only print the plan')
   .option('--verify', 'Only verify an existing installation')
@@ -100,10 +106,30 @@ program
   .option('--with-skills', 'Kept for compatibility: skills are installed by default')
   .option('--json', 'Machine-readable output')
   .action(async (opts) => {
-    const planned = planSetup({ agent: opts.agent, projectDir: opts.projectDir, skills: opts.skills, bsl: opts.bsl });
+    const options = { agent: opts.agent, projectDir: opts.projectDir, global: opts.global, v8path: opts.v8path, skills: opts.skills, bsl: opts.bsl };
+    let planned = planSetup(options);
     if (!planned.ok) {
       console.error(`${planned.error.message}${planned.error.remediation ? `\n${planned.error.remediation}` : ''}`);
       process.exit(1);
+    }
+    const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !opts.json;
+    // In a terminal, a platform that is not found can be typed in; an agent passes --v8path instead.
+    if (interactive && !opts.yes && !opts.dryRun && !opts.verify && !planned.value.platform.found) {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        for (;;) {
+          const answer = (await rl.question('1C platform was not found. Folder with 1cv8 (Enter to skip): ')).trim();
+          if (!answer) break;
+          const retry = planSetup({ ...options, v8path: answer });
+          if (retry.ok) {
+            planned = retry;
+            break;
+          }
+          console.log(`${retry.error.message}${retry.error.remediation ? ` ${retry.error.remediation}` : ''}`);
+        }
+      } finally {
+        rl.close();
+      }
     }
     const plan = planned.value;
     const verify = async () => {
@@ -118,7 +144,6 @@ program
       else console.log(`Verification\n${formatChecks(checks)}`);
       return;
     }
-    const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !opts.json;
     if (opts.dryRun || (!opts.yes && !interactive)) {
       if (opts.json) printResult({ plan, applied: false }, true);
       else {
