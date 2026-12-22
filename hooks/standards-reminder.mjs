@@ -16,7 +16,8 @@ export const REMINDER = [
   'no commented-out or debug code (std456); queries: UPPERCASE keywords, aliases, multi-line, no queries in a loop, no joins with subqueries (std437, std436, std655);',
   'transactions: НачатьТранзакцию before Попытка, ЗафиксироватьТранзакцию last, ОтменитьТранзакцию + log + ВызватьИсключение (std783:1.3);',
   'ПередЗаписью/ПриЗаписи/ПередУдалением start with `Если ОбменДанными.Загрузка Тогда Возврат;` (std773); never `Отказ = Ложь` (std686);',
-  'no modal calls (std703); minimal server calls (std487). Look up the standards for this change with standards_search / standards_get.',
+  'no modal calls (std703); minimal server calls (std487). Look up the standards for this change with standards_search / standards_get,',
+  'and lint the changed modules afterwards with bsl_lint (`1ca bsl lint <src> --files <module>`).',
 ].join(' ');
 
 function targetPath(input) {

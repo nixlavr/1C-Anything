@@ -23,7 +23,8 @@ Use `1c-anything` tools whenever working with:
 2. **Inspect before editing**: `cf_info`, `meta_info`, `form_info`, `role_info`, `skd_info`, `cfe_scan`.
 3. **Follow the 1C development standards** (skill `1c-standards`): read `RULES.md`, look up the standards for the change (`standards_search` / `standards_get`), and check the code against them before loading it.
 4. **Validate XML artifacts**: `xml_validate`, `cf_validate`, `meta_validate`, `form_validate`, `epf_validate`.
-5. **Apply to infobase**: `db_load_xml` / `db_load_cf` / `epf_build` → `db_update` → `db_syntax_check`.
+4a. **Lint changed modules**: `bsl_lint` with `files` (skill `1c-bsl-lint`; install once with `bsl_install`).
+5. **Apply to infobase**: `db_load_xml` / `db_load_cf` (pass `backupTo`) / `epf_build` → `db_update` → `db_syntax_check`; extensions: `db_ext_check`. Formats and safety: skill `1c-cf-cfe-dt`.
 6. **Test in live UI**:
    - Web client (Playwright): `web_start` → `web_status` → `web_form_action` / `web_exec` → `web_shot` → `web_stop`.
    - Native TestManager → TestClient, no Vanessa needed (see `1c-testclient`): `tc_run_feature` / `tc_run_scenario`, or `tc_start` → `tc_inspect` → `tc_run_scenario` → `tc_stop`.

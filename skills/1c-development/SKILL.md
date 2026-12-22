@@ -18,10 +18,12 @@ description: Create, inspect, validate, build, and deploy 1C configurations (CF)
 ## Infobase & Build Operations (uses `1cv8`)
 - `db_list`, `db_create`, `db_dump_cf`, `db_load_cf`, `db_dump_xml`, `db_load_xml`
 - `db_dump_dt`, `db_load_dt`, `db_update`, `db_syntax_check`, `db_run`
+- Extensions in the base: `db_ext_list`, `db_ext_check`, `db_ext_delete`
+- `.cf` / `.cfe` / `.dt`, backups before loads and safety rules: skill `1c-cf-cfe-dt`
 - `epf_build`, `epf_dump`
 
 ## Code standards
-Every module, query, form or metadata change follows the 1C development standards: see the `1c-standards` skill (`RULES.md` for the key rules, `standards_search` / `standards_get` for the rest).
+Every module, query, form or metadata change follows the 1C development standards: see the `1c-standards` skill (`RULES.md` for the key rules, `standards_search` / `standards_get` for the rest). Lint changed modules with `bsl_lint` (skill `1c-bsl-lint`).
 
 ## Reference Specifications
 See `docs/specs/` for exact 1C XML format specs (`1c-configuration-spec.md`, `1c-form-spec.md`, `1c-extension-spec.md`, `1c-dcs-spec.md`, `1c-role-spec.md`, `build-spec.md`).

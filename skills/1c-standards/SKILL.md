@@ -22,7 +22,7 @@ task, before you write code.
 | `standards_get_diagnostic` | Explain an ACC / EDT / BSLLS code; ACC results include the texts of the clauses they check. |
 | `standards_sources` | Versions and licences of the bundled data. |
 
-CLI: `1ca standards search|std|catalog|get|rules`.
+CLI: `1ca standards search|std|catalog|get|rules`. Linter: `bsl_lint` / `1ca bsl lint` (skill `1c-bsl-lint`).
 
 ## Workflow
 
@@ -32,8 +32,9 @@ CLI: `1ca standards search|std|catalog|get|rules`.
 2. **While writing.** Write new code so that it already complies: module areas, names, comments for exported
    methods, query layout, the transaction pattern, `ОбменДанными.Загрузка`, client/server split.
 3. **After writing, check yourself.** Go through every changed method against `RULES.md` and the clauses you
-   looked up. Fix what doesn't comply before you report. If the project has a checker (`db_syntax_check`,
-   BSL LS, ACC), run it and explain each finding with `standards_get_diagnostic`.
+   looked up. Then run the linter: `bsl_lint` with `files` set to the changed modules (skill `1c-bsl-lint`;
+   its findings carry the clauses they check). Fix what doesn't comply before you report. If the base is at
+   hand, `db_syntax_check` too; explain ACC findings with `standards_get_diagnostic`.
 4. **In the report.** For non-obvious decisions, cite the standard (`std783:1.3`). Name every deliberate
    deviation and why (for example: the existing module's style, or a platform limitation).
 

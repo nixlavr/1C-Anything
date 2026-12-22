@@ -46,11 +46,12 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 }
 ```
 
-## Группы инструментов (60 инструментов MCP / CLI)
+## Группы инструментов (67 инструментов MCP / CLI)
 
 | Группа | Инструменты | Описание |
 |--------|-------------|----------|
-| **platform** (15) | `env_doctor`, `config_info`, `db_list`, `db_create`, `db_dump_cf`, `db_load_cf`, `db_dump_xml`, `db_load_xml`, `db_dump_dt`, `db_load_dt`, `db_update`, `db_syntax_check`, `db_run`, `epf_build`, `epf_dump` | Автопоиск `1cv8`/`1cv8c`/`ibcmd`/`oscript`/`chromium`, работа с `.v8-project.json` и `autumn-properties.json`, операции ИБ и сборки |
+| **platform** (18) | `env_doctor`, `config_info`, `db_list`, `db_create`, `db_dump_cf`, `db_load_cf`, `db_dump_xml`, `db_load_xml`, `db_dump_dt`, `db_load_dt`, `db_ext_list`, `db_ext_check`, `db_ext_delete`, `db_update`, `db_syntax_check`, `db_run`, `epf_build`, `epf_dump` | Автопоиск `1cv8`/`1cv8c`/`ibcmd`/`oscript`/`chromium`, работа с `.v8-project.json` и `autumn-properties.json`; `.cf` / `.cfe` / `.dt` / XML с резервной копией перед загрузкой (`backupTo`); расширения в базе: список, проверка, удаление |
+| **bsl** (4) | `bsl_install`, `bsl_status`, `bsl_lint`, `bsl_format` | BSL Language Server из официального релиза GitHub (сверка sha256, своя Java внутри) как линтер и форматтер; находки привязаны к пунктам стандартов |
 | **xml** (17) | `xml_validate`, `cf_info`, `cf_init`, `cf_validate`, `cfe_init`, `cfe_scan`, `epf_init`, `erf_init`, `epf_validate`, `meta_types`, `meta_info`, `meta_validate`, `form_info`, `form_validate`, `role_info`, `skd_info`, `subsystem_info` | Чистый Node.js парсинг, генерация (UTF-8 BOM + CRLF) и валидация XML 1С без Python/PowerShell |
 | **web** (8) | `web_start`, `web_status`, `web_sessions`, `web_stop`, `web_shot`, `web_exec`, `web_run`, `web_form_action` | Автоматизация веб-клиента 1С через Playwright (открытие форм, заполнение полей, клики, таблицы, скриншоты, параллельные сессии) |
 | **vanessa** (8) | `va_list_tools`, `va_start`, `va_status`, `va_run_feature`, `va_stop`, `va_call_tool`, `gherkin_parse`, `gherkin_generate` | Мост к живому MCP-серверу Vanessa Automation (`/TESTMANAGER`, 44 инструмента), парсер и генератор Gherkin `.feature` |
@@ -77,6 +78,20 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 1ca web start http://localhost:8081/dev --session=dev
 1ca call web_form_action --input '{"session":"dev","link":"Справочник.Номенклатура","click":"Создать"}'
 ```
+
+## Линтер: BSL Language Server
+
+```bash
+1ca bsl install                       # последний стабильный релиз с GitHub, sha256 сверяется, Java не нужна
+1ca bsl lint ./src --files CommonModules/Общий --min-severity Warning
+1ca bsl format ./src/CommonModules/Общий/Ext/Module.bsl
+```
+
+Ставится в `~/.cache/1c-anything/bsl-ls/<версия>`; `BSL_LS_PATH` указывает на свою копию. Каждая находка содержит пункты стандартов, которые она проверяет (`UsingCancelParameter` → `std686:1`). Настройки диагностик берутся из `.bsl-language-server.json` рядом с исходниками. Порядок работы для агента: навык `1c-bsl-lint`.
+
+## Файлы конфигурации, расширений и баз (.cf / .cfe / .dt)
+
+Навык `1c-cf-cfe-dt`: какой формат для чего, порядок разработки и поставки расширения, резервные копии перед загрузкой (`backupTo` у `db_load_cf` / `db_load_xml` / `db_load_dt`), подтверждение перед загрузкой `.dt`, проверка расширений (`db_ext_check`: применимость и синтаксис модулей).
 
 ## Стандарты разработки: как заставить агента их соблюдать
 
@@ -125,7 +140,7 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 bin/1ca.mjs                  # Исполняемая точка входа CLI и MCP
 src/
 ├── domain/                  # Result, ToolError, ToolEnvelope, конфиг ИБ
-├── contracts/               # 60 Zod-контрактов инструментов (единый источник для CLI и MCP)
+├── contracts/               # 67 Zod-контрактов инструментов (единый источник для CLI и MCP)
 ├── providers/
 │   ├── platform/            # Автопоиск бинарников, загрузчик конфигов, runner, 1cv8 CLI
 │   ├── xml/                 # Чистый Node.js парсер/генератор/валидатор XML 1С
@@ -151,7 +166,7 @@ tests/                       # Автотесты (node:test)
 npm run typecheck
 npm run build
 npm run test:src
-npm run test:live   # живая 1С: создаёт временную базу и гоняет TestManager → TestClient
+npm run test:live   # живая 1С: временные базы; TestManager → TestClient, .cf/.cfe/.dt, линтер (если BSL LS установлен)
 # плюс Vanessa Automation по MCP, если заданы пути к её файлам:
 VA_EPF=/path/vanessa-automation-single.epf CLIENT_MCP_CFE=/path/client_mcp.cfe npm run test:live
 ```
