@@ -8,8 +8,13 @@ import {
   ok,
 } from '../domain/index.js';
 import {
+  type BasePlatformOptions,
+  backupBeforeLoad,
   buildEpf,
+  checkExtensions,
   createInfobase,
+  deleteExtensions,
+  listExtensions,
   discoverEnvironment,
   dumpCf,
   dumpDt,
@@ -24,6 +29,7 @@ import {
   syntaxCheck,
   updateDb,
 } from '../providers/platform/index.js';
+import { bslLsStatus, formatBsl, installBslLs, lintBsl } from '../providers/bslls/index.js';
 import {
   getDiagnosticByCode,
   getStandard,
@@ -80,7 +86,7 @@ import {
   validateXmlWellFormed,
 } from '../providers/xml/index.js';
 
-export type ToolFamily = 'platform' | 'xml' | 'web' | 'vanessa' | 'testclient' | 'standards';
+export type ToolFamily = 'platform' | 'xml' | 'web' | 'vanessa' | 'testclient' | 'standards' | 'bsl';
 
 export interface ToolDefinition<TShape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;
@@ -105,6 +111,29 @@ const dbTargetFields = {
   projectDir: z.string().optional().describe('Project root directory for config lookup'),
   timeoutMs: z.number().int().positive().optional().describe('Operation timeout in milliseconds'),
 };
+
+const backupField = z
+  .string()
+  .optional()
+  .describe('Save the current configuration (or the extension) to this .cf / .cfe file before loading');
+
+/** Runs an overwriting load after an optional backup; the backup result is reported with it. */
+async function withBackup<T>(
+  opts: BasePlatformOptions,
+  backupTo: string | undefined,
+  kind: 'cf' | 'dt',
+  extension: string | undefined,
+  load: () => Promise<Result<T>>,
+): Promise<Result<T | (T & { readonly backup: { readonly path?: string; readonly skipped?: string } })>> {
+  if (!backupTo) return load();
+  const backup = await backupBeforeLoad({ ...opts, backupTo, kind, extension });
+  if (!backup.ok) {
+    return err('EXECUTION_FAILED', `Backup failed, nothing was loaded: ${backup.error.message}`, { details: backup.error.details });
+  }
+  const res = await load();
+  if (!res.ok) return err(res.error.code, res.error.message, { ...res.error, details: { ...(res.error.details as object), backup: backup.value } });
+  return ok({ ...(res.value as object), backup: backup.value } as T & { readonly backup: { readonly path?: string; readonly skipped?: string } });
+}
 
 function resolveDbOptions(input: {
   dbId?: string;
@@ -260,14 +289,18 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   defineTool({
     name: 'db_dump_cf',
     family: 'platform',
-    description: 'Dump 1C infobase configuration to a .cf file.',
+    description: 'Dump the infobase configuration to a .cf file, or an extension to a .cfe file (with "extension").',
     source: 'platform-cli',
     readOnly: true,
-    inputShape: { ...dbTargetFields, outputPath: z.string() },
+    inputShape: {
+      ...dbTargetFields,
+      outputPath: z.string(),
+      extension: z.string().optional().describe('Extension name: dump it to .cfe instead of the configuration'),
+    },
     async run(input) {
       const r = resolveDbOptions(input);
       if (!r.ok) return r;
-      return dumpCf({ ...r.value.opts, outputPath: input.outputPath });
+      return dumpCf({ ...r.value.opts, outputPath: input.outputPath, extension: input.extension });
     },
   }),
   defineTool({
@@ -282,11 +315,14 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       inputPath: z.string(),
       updateDb: z.boolean().optional(),
       extension: z.string().optional().describe('Extension name when loading a .cfe file'),
+      backupTo: backupField,
     },
     async run(input) {
       const r = resolveDbOptions(input);
       if (!r.ok) return r;
-      return loadCf({ ...r.value.opts, inputPath: input.inputPath, updateDb: input.updateDb, extension: input.extension });
+      return withBackup(r.value.opts, input.backupTo, 'cf', input.extension, () =>
+        loadCf({ ...r.value.opts, inputPath: input.inputPath, updateDb: input.updateDb, extension: input.extension }),
+      );
     },
   }),
   defineTool({
@@ -320,17 +356,20 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       extension: z.string().optional(),
       updateDb: z.boolean().optional(),
       partial: z.boolean().optional(),
+      backupTo: backupField,
     },
     async run(input) {
       const r = resolveDbOptions(input);
       if (!r.ok) return r;
-      return loadXml({
-        ...r.value.opts,
-        inputDir: input.inputDir,
-        extension: input.extension,
-        updateDb: input.updateDb,
-        partial: input.partial,
-      });
+      return withBackup(r.value.opts, input.backupTo, 'cf', input.extension, () =>
+        loadXml({
+          ...r.value.opts,
+          inputDir: input.inputDir,
+          extension: input.extension,
+          updateDb: input.updateDb,
+          partial: input.partial,
+        }),
+      );
     },
   }),
   defineTool({
@@ -349,15 +388,71 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   defineTool({
     name: 'db_load_dt',
     family: 'platform',
-    description: 'Restore a 1C infobase from a .dt backup (/RestoreIB).',
+    description:
+      'Restore a 1C infobase from a .dt file (/RestoreIB): REPLACES the whole infobase, configuration and data. Ask the user first; pass backupTo to save the current state as .dt. No db_update is needed afterwards.',
     source: 'platform-cli',
     readOnly: false,
     destructive: true,
-    inputShape: { ...dbTargetFields, inputPath: z.string() },
+    inputShape: {
+      ...dbTargetFields,
+      inputPath: z.string(),
+      backupTo: z.string().optional().describe('Dump the current infobase to this .dt file first'),
+      jobsCount: z.number().int().min(0).optional().describe('Parallel load jobs (0 = number of CPUs)'),
+      unlockCode: z.string().optional().describe('Unlock code (/UC) when session start is blocked'),
+    },
     async run(input) {
       const r = resolveDbOptions(input);
       if (!r.ok) return r;
-      return loadDt({ ...r.value.opts, inputPath: input.inputPath });
+      return withBackup(r.value.opts, input.backupTo, 'dt', undefined, () =>
+        loadDt({ ...r.value.opts, inputPath: input.inputPath, jobsCount: input.jobsCount, unlockCode: input.unlockCode }),
+      );
+    },
+  }),
+  defineTool({
+    name: 'db_ext_list',
+    family: 'platform',
+    description: 'List the configuration extensions in the infobase (/DumpDBCfgList -AllExtensions).',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: { ...dbTargetFields },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return listExtensions(r.value.opts);
+    },
+  }),
+  defineTool({
+    name: 'db_ext_check',
+    family: 'platform',
+    description:
+      'Check extensions in the infobase: "apply" — can they be applied to the current configuration; "modules" — syntax check of their modules (contexts, default ThinClient + Server). One extension or all.',
+    source: 'platform-cli',
+    readOnly: true,
+    inputShape: {
+      ...dbTargetFields,
+      extension: z.string().optional().describe('Extension name; all extensions when omitted'),
+      checks: z.array(z.enum(['apply', 'modules'])).optional(),
+      contexts: z.array(z.string()).optional().describe('e.g. ThinClient, WebClient, Server, ExternalConnection'),
+    },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return checkExtensions({ ...r.value.opts, extension: input.extension, checks: input.checks, contexts: input.contexts });
+    },
+  }),
+  defineTool({
+    name: 'db_ext_delete',
+    family: 'platform',
+    description:
+      'Delete an extension (or all with all: true) from the infobase; the list is re-read afterwards. Dump it first with db_dump_cf (extension) if it may be needed again.',
+    source: 'platform-cli',
+    readOnly: false,
+    destructive: true,
+    inputShape: { ...dbTargetFields, extension: z.string().optional(), all: z.boolean().optional() },
+    async run(input) {
+      const r = resolveDbOptions(input);
+      if (!r.ok) return r;
+      return deleteExtensions({ ...r.value.opts, extension: input.extension, all: input.all });
     },
   }),
   defineTool({
@@ -1090,6 +1185,69 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     },
   }),
 
+  defineTool({
+    name: 'bsl_install',
+    family: 'bsl',
+    description:
+      'Install BSL Language Server (1c-syntax, LGPL-3.0) from its official GitHub release: the application image with its own Java runtime, checked against the sha256 digest GitHub publishes. Installs into the per-user cache; an installed version is reused.',
+    source: 'bsl-ls',
+    readOnly: false,
+    inputShape: {
+      version: z.string().optional().describe('Release version, e.g. 1.0.7; default: the latest stable release'),
+      prerelease: z.boolean().optional().describe('Take the newest release including release candidates'),
+      force: z.boolean().optional().describe('Download again even if this version is installed'),
+      timeoutMs: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      return installBslLs(input);
+    },
+  }),
+  defineTool({
+    name: 'bsl_status',
+    family: 'bsl',
+    description: 'Show installed BSL Language Server versions and which one bsl_lint uses (BSL_LS_PATH overrides the cache).',
+    source: 'bsl-ls',
+    readOnly: true,
+    inputShape: { bslLsPath: z.string().optional() },
+    async run(input) {
+      return bslLsStatus(input.bslLsPath);
+    },
+  }),
+  defineTool({
+    name: 'bsl_lint',
+    family: 'bsl',
+    description:
+      'Lint 1C code with BSL Language Server: a configuration / extension / EPF source directory or one .bsl module. Returns diagnostics (1-based lines) with the 1C standard clauses they check. Uses .bsl-language-server.json found next to or above the sources.',
+    source: 'bsl-ls',
+    readOnly: true,
+    inputShape: {
+      path: z.string().describe('Source directory (XML dump) or a single .bsl file'),
+      files: z.array(z.string()).optional().describe('Report only these files or folders (relative to path)'),
+      minSeverity: z.enum(['Error', 'Warning', 'Information', 'Hint']).optional(),
+      maxDiagnostics: z.number().int().positive().max(5000).optional().describe('Default 200'),
+      configuration: z.string().optional().describe('Path to .bsl-language-server.json'),
+      bslLsPath: z.string().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      return lintBsl(input);
+    },
+  }),
+  defineTool({
+    name: 'bsl_format',
+    family: 'bsl',
+    description: 'Format .bsl modules in place with BSL Language Server (indentation, keyword case). Rewrites files.',
+    source: 'bsl-ls',
+    readOnly: false,
+    inputShape: {
+      path: z.string().describe('A .bsl file or a directory'),
+      bslLsPath: z.string().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+    },
+    async run(input) {
+      return formatBsl(input);
+    },
+  }),
   defineTool({
     name: 'standards_search',
     family: 'standards',

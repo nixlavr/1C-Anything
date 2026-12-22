@@ -307,6 +307,28 @@ export function searchStandards(
   });
 }
 
+/** Standard clauses checked by a diagnostic, e.g. "bslls:UsingCancelParameter" → ["std686:1"]. */
+export function standardsForDiagnostic(code: string): string[] {
+  const indexRes = loadIndex();
+  if (!indexRes.ok) return [];
+  let byDiagnostic = diagnosticClauses.get(indexRes.value);
+  if (!byDiagnostic) {
+    byDiagnostic = new Map();
+    for (const std of indexRes.value.standards) {
+      for (const clause of std.clauses) {
+        for (const d of clause.diagnostics ?? []) {
+          const key = d.toLowerCase();
+          byDiagnostic.set(key, [...(byDiagnostic.get(key) ?? []), `std${std.id}:${clause.n}`]);
+        }
+      }
+    }
+    diagnosticClauses.set(indexRes.value, byDiagnostic);
+  }
+  return byDiagnostic.get(code.toLowerCase()) ?? [];
+}
+
+const diagnosticClauses = new WeakMap<StandardsCache, Map<string, string[]>>();
+
 function standardCodes(d: AccDiagnostic): string[] {
   return d.standards.map((ref) => `${ref.standard}:${ref.clause}`);
 }

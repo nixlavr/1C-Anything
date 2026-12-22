@@ -91,8 +91,133 @@ export async function createInfobase(options: {
   return runProcess(binRes.value, args, { timeoutMs: options.timeoutMs, logFile });
 }
 
-export async function dumpCf(options: BasePlatformOptions & { readonly outputPath: string }): Promise<Result<RunCommandResult>> {
-  return execDesigner(options, ['/DumpCfg', resolve(options.outputPath)], 'dump-cf');
+export async function dumpCf(
+  options: BasePlatformOptions & { readonly outputPath: string; readonly extension?: string },
+): Promise<Result<RunCommandResult>> {
+  const args = ['/DumpCfg', resolve(options.outputPath)];
+  if (options.extension) args.push('-Extension', options.extension);
+  return execDesigner(options, args, 'dump-cf');
+}
+
+/** A designer run that must succeed: a non-zero exit code becomes an error with the 1C log. */
+async function designerStep(
+  options: BasePlatformOptions,
+  args: readonly string[],
+  label: string,
+  what: string,
+): Promise<Result<RunCommandResult>> {
+  const res = await execDesigner(options, args, label);
+  if (!res.ok) return res;
+  if (res.value.exitCode !== 0) {
+    return err('EXECUTION_FAILED', `${what} failed (exit code ${res.value.exitCode}): ${res.value.logOutput || res.value.stderr || 'no 1C log'}`, {
+      details: { log: res.value.logOutput },
+    });
+  }
+  return res;
+}
+
+function nonEmptyName(name: string | undefined): Result<string> {
+  // 1C treats an empty extension name destructively (/DeleteCfg -Extension "" deletes the first one).
+  if (!name?.trim()) return err('INVALID_INPUT', 'Extension name must not be empty.');
+  return ok(name.trim());
+}
+
+/** Names of the extensions in the infobase (/DumpDBCfgList -AllExtensions). */
+export async function listExtensions(options: BasePlatformOptions): Promise<Result<readonly string[]>> {
+  const res = await designerStep(options, ['/DumpDBCfgList', '-AllExtensions'], 'list-ext', 'Listing extensions');
+  if (!res.ok) return res;
+  return ok((res.value.logOutput ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+}
+
+export interface ExtensionCheck {
+  readonly check: 'apply' | 'modules';
+  readonly ok: boolean;
+  readonly exitCode: number | null;
+  readonly messages: readonly string[];
+}
+
+/**
+ * Checks extensions: "apply" — can they be applied to the configuration
+ * (/CheckCanApplyConfigurationExtensions, any log line is a refusal: the exit code is 0 for some of them);
+ * "modules" — syntax check of their modules in the given contexts (/CheckConfig).
+ */
+export async function checkExtensions(
+  options: BasePlatformOptions & {
+    readonly extension?: string;
+    readonly checks?: readonly ('apply' | 'modules')[];
+    readonly contexts?: readonly string[];
+  },
+): Promise<Result<{ readonly ok: boolean; readonly checks: readonly ExtensionCheck[] }>> {
+  if (options.extension !== undefined) {
+    const name = nonEmptyName(options.extension);
+    if (!name.ok) return name;
+  }
+  const target = options.extension ? ['-Extension', options.extension.trim()] : ['-AllExtensions'];
+  const checks: ExtensionCheck[] = [];
+  for (const check of options.checks?.length ? options.checks : (['apply', 'modules'] as const)) {
+    const args =
+      check === 'apply'
+        ? ['/CheckCanApplyConfigurationExtensions', ...(options.extension ? target : [])]
+        : ['/CheckConfig', ...(options.contexts?.length ? options.contexts : ['ThinClient', 'Server']).map((c) => `-${c.replace(/^-/, '')}`), ...target];
+    const res = await execDesigner(options, args, `check-ext-${check}`);
+    if (!res.ok) return res;
+    const messages = (res.value.logOutput ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const passed = check === 'apply' ? res.value.exitCode === 0 && messages.length === 0 : res.value.exitCode === 0;
+    checks.push({ check, ok: passed, exitCode: res.value.exitCode, messages: passed && check === 'modules' ? [] : messages });
+  }
+  return ok({ ok: checks.every((c) => c.ok), checks });
+}
+
+/** Deletes one extension (or all) and re-reads the list: the exit code alone proves nothing. */
+export async function deleteExtensions(
+  options: BasePlatformOptions & { readonly extension?: string; readonly all?: boolean },
+): Promise<Result<{ readonly deleted: readonly string[]; readonly remaining: readonly string[] }>> {
+  if (options.all && options.extension) return err('INVALID_INPUT', 'Pass either extension or all, not both.');
+  if (!options.all) {
+    const name = nonEmptyName(options.extension);
+    if (!name.ok) return err('INVALID_INPUT', 'Name the extension to delete, or pass all: true.');
+  }
+  const before = await listExtensions(options);
+  if (!before.ok) return before;
+  const targets = options.all
+    ? before.value
+    : before.value.filter((n) => n.toLowerCase() === options.extension!.trim().toLowerCase());
+  if (!options.all && targets.length === 0) {
+    return err('NOT_FOUND', `Extension "${options.extension}" is not in the infobase.`, { details: { extensions: before.value } });
+  }
+  for (const name of targets) {
+    const res = await designerStep(options, ['/DeleteCfg', '-Extension', name], 'delete-ext', `Deleting extension "${name}"`);
+    if (!res.ok) return res;
+  }
+  const after = await listExtensions(options);
+  if (!after.ok) return after;
+  const left = targets.filter((t) => after.value.some((n) => n.toLowerCase() === t.toLowerCase()));
+  if (left.length) return err('EXECUTION_FAILED', `1C reported success, but these extensions are still there: ${left.join(', ')}.`);
+  return ok({ deleted: targets, remaining: after.value });
+}
+
+/**
+ * Saves the current state before an overwriting load: a .dt for the whole infobase,
+ * otherwise a .cf of the configuration or of the extension (skipped when the extension does not exist yet).
+ */
+export async function backupBeforeLoad(
+  options: BasePlatformOptions & { readonly backupTo: string; readonly kind: 'dt' | 'cf'; readonly extension?: string },
+): Promise<Result<{ readonly path?: string; readonly skipped?: string }>> {
+  const path = resolve(options.backupTo);
+  if (options.kind === 'dt') {
+    const res = await designerStep(options, ['/DumpIB', path], 'backup-dt', 'Backup to .dt');
+    return res.ok ? ok({ path }) : res;
+  }
+  if (options.extension) {
+    const list = await listExtensions(options);
+    if (!list.ok) return list;
+    if (!list.value.some((n) => n.toLowerCase() === options.extension!.toLowerCase())) {
+      return ok({ skipped: `extension "${options.extension}" is not in the infobase yet` });
+    }
+  }
+  const args = ['/DumpCfg', path, ...(options.extension ? ['-Extension', options.extension] : [])];
+  const res = await designerStep(options, args, 'backup-cf', 'Backup to .cf');
+  return res.ok ? ok({ path }) : res;
 }
 
 export async function loadCf(
@@ -136,8 +261,13 @@ export async function dumpDt(options: BasePlatformOptions & { readonly outputPat
   return execDesigner(options, ['/DumpIB', resolve(options.outputPath)], 'dump-dt');
 }
 
-export async function loadDt(options: BasePlatformOptions & { readonly inputPath: string }): Promise<Result<RunCommandResult>> {
-  return execDesigner(options, ['/RestoreIB', resolve(options.inputPath)], 'load-dt');
+export async function loadDt(
+  options: BasePlatformOptions & { readonly inputPath: string; readonly jobsCount?: number; readonly unlockCode?: string },
+): Promise<Result<RunCommandResult>> {
+  const args = ['/RestoreIB', resolve(options.inputPath)];
+  if (options.jobsCount !== undefined) args.push('-JobsCount', String(options.jobsCount));
+  if (options.unlockCode) args.push(`/UC${options.unlockCode}`);
+  return execDesigner(options, args, 'load-dt');
 }
 
 export async function updateDb(

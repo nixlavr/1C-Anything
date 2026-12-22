@@ -25,7 +25,7 @@ export function createMcpServer(): McpServer {
         annotations: {
           readOnlyHint: tool.readOnly,
           destructiveHint: tool.destructive ?? false,
-          openWorldHint: tool.family === 'web' || tool.family === 'vanessa' || tool.family === 'testclient' || tool.family === 'platform',
+          openWorldHint: tool.family === 'web' || tool.family === 'vanessa' || tool.family === 'testclient' || tool.family === 'platform' || tool.name === 'bsl_install',
         },
       },
       async (args: Record<string, unknown>) => {
@@ -64,9 +64,9 @@ export function createMcpServer(): McpServer {
               'Workflow:',
               '1. Call env_doctor and config_info to verify tools and database.',
               '2. Inspect existing metadata/forms/extensions via cf_info, meta_info, form_info, cfe_scan.',
-              '3. Follow the 1C development standards: read the key rules (prompt 1c_coding_standards), look up the standards for this kind of change (standards_search / standards_get), and check the code against them before loading it.',
+              '3. Follow the 1C development standards: read the key rules (prompt 1c_coding_standards), look up the standards for this kind of change (standards_search / standards_get), check the code against them and lint the changed modules with bsl_lint before loading it.',
               '4. Apply changes, validate XML (xml_validate / form_validate / meta_validate / epf_validate).',
-              '5. Load into infobase (db_load_xml / epf_build), update DB (db_update), run db_syntax_check.',
+              '5. Load into infobase (db_load_xml with backupTo / epf_build), update DB (db_update), run db_syntax_check; for extensions db_ext_check.',
               '6. Verify in live UI via web_form_action/web_exec or tc_run_scenario/tc_run_feature (TestManager + TestClient) or va_start/va_run_feature.',
             ].join('\n'),
           },
@@ -149,7 +149,7 @@ export function createMcpServer(): McpServer {
             text: [
               `Review 1C sources at ${path} against standards:`,
               '1. Inspect structure with cf_info / cfe_scan.',
-              '2. Validate XML files and forms with cf_validate, form_validate, meta_validate.',
+              '2. Validate XML files and forms with cf_validate, form_validate, meta_validate; lint the modules with bsl_lint (install once with bsl_install).',
               '3. Check modules against the key rules (prompt 1c_coding_standards) and the standards for each area (standards_search / standards_get); explain diagnostics with standards_get_diagnostic.',
               '4. Summarize issues with severity, the violated clause (std456:5), evidence paths, and recommended fixes.',
             ].join('\n'),

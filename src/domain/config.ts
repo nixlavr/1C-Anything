@@ -94,6 +94,9 @@ export function redactCommandArgs(args: readonly string[]): string[] {
     const arg = args[i];
     if (/^\/P/i.test(arg)) {
       redacted.push('/P***');
+    } else if (/^\/UC/.test(arg)) {
+      // unlock code for infobases with blocked sessions (case-sensitive: /UpdateDBCfg, /UseTemplate are not secrets)
+      redacted.push('/UC***');
     } else if (/^\/Pwd/i.test(arg)) {
       redacted.push('/Pwd***');
     } else if (/^--password$/i.test(arg) && i + 1 < args.length) {

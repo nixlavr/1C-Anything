@@ -48,7 +48,7 @@ program
 program
   .command('tools')
   .description('List all unified MCP/CLI tools')
-  .option('--family <family>', 'Filter by family (platform, xml, web, vanessa, testclient, standards)')
+  .option('--family <family>', 'Filter by family (platform, xml, web, vanessa, testclient, standards, bsl)')
   .option('--json', 'Output as JSON')
   .action((opts) => {
     const items = opts.family ? TOOL_REGISTRY.filter((t) => t.family === opts.family) : TOOL_REGISTRY;
@@ -272,6 +272,57 @@ vaCmd.command('tools').action(async () => runAndPrint('va_list_tools', {}));
 vaCmd.command('status').option('--port <port>').action(async (opts) => runAndPrint('va_status', { port: opts.port ? Number(opts.port) : undefined }));
 vaCmd.command('run <featurePath>').option('--scenario <scenario>').option('--port <port>').action(async (featurePath, opts) => runAndPrint('va_run_feature', { featurePath, scenario: opts.scenario, port: opts.port ? Number(opts.port) : undefined }));
 vaCmd.command('parse <filePath>').action(async (filePath) => runAndPrint('gherkin_parse', { filePath }));
+
+const bslCmd = program.command('bsl').description('BSL Language Server: install from GitHub releases, lint, format');
+bslCmd
+  .command('install')
+  .description('Download BSL Language Server from its GitHub release (sha256-checked) into the user cache')
+  .option('--version <version>', 'Release version (default: latest stable)')
+  .option('--prerelease', 'Allow release candidates')
+  .option('--force', 'Download again')
+  .action(async (opts) => {
+    await runAndPrint('bsl_install', { version: opts.version, prerelease: opts.prerelease, force: opts.force });
+  });
+bslCmd.command('status').action(async () => {
+  await runAndPrint('bsl_status', {});
+});
+bslCmd
+  .command('lint <path>')
+  .description('Lint a source directory or a .bsl file; prints file:line severity code message [standards]')
+  .option('--files <files...>', 'Report only these files/folders (relative to path)')
+  .option('--min-severity <severity>', 'Error | Warning | Information | Hint')
+  .option('--max <n>', 'Max diagnostics to print', '200')
+  .option('--json', 'Print the JSON envelope')
+  .action(async (path, opts) => {
+    const input = { path, files: opts.files, minSeverity: opts.minSeverity, maxDiagnostics: Number(opts.max) };
+    if (opts.json) return runAndPrint('bsl_lint', input, true);
+    const env = await executeTool('bsl_lint', input);
+    if (!env.ok) {
+      printResult(env, false);
+      process.exitCode = 1;
+      return;
+    }
+    const report = env.data as {
+      files: number;
+      total: number;
+      bySeverity: Record<string, number>;
+      truncated: boolean;
+      diagnostics: { file: string; line: number; column: number; severity: string; code: string; message: string; standards?: string[] }[];
+    };
+    for (const d of report.diagnostics) {
+      const std = d.standards?.length ? ` [${d.standards.join(', ')}]` : '';
+      console.log(`${d.file}:${d.line}:${d.column} ${d.severity} ${d.code}: ${d.message}${std}`);
+    }
+    const counts = Object.entries(report.bySeverity).map(([k, v]) => `${k} ${v}`).join(', ');
+    console.log(`\n${report.files} files, ${report.total} diagnostics${counts ? ` (${counts})` : ''}${report.truncated ? ', list truncated' : ''}`);
+    if (report.bySeverity.Error) process.exitCode = 1;
+  });
+bslCmd
+  .command('format <path>')
+  .description('Format .bsl files in place')
+  .action(async (path) => {
+    await runAndPrint('bsl_format', { path });
+  });
 
 const tcCmd = program.command('tc').description('Native TestManager → TestClient UI testing (no Vanessa required)');
 const toPort = (value: unknown) => (value === undefined ? undefined : Number(value));

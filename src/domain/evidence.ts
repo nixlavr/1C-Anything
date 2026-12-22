@@ -8,6 +8,7 @@ export type ObservationSource =
   | 'gherkin-parser'
   | 'testclient'
   | 'standards-index'
+  | 'bsl-ls'
   | 'config-loader'
   | 'filesystem';
 
