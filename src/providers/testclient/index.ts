@@ -52,6 +52,12 @@ export async function ensureTestManagerEpf(
       });
     }
     renameSync(outputPath, epfPath);
+    // Builds of older sources are never used again.
+    for (const old of readdirSync(dirname(epfPath))) {
+      if (/^TestManager-[0-9a-f]+\.epf$/.test(old) && join(dirname(epfPath), old) !== epfPath) {
+        rmSync(join(dirname(epfPath), old), { force: true });
+      }
+    }
     return ok({ epfPath, built: true });
   } finally {
     rmSync(buildDir, { recursive: true, force: true });
