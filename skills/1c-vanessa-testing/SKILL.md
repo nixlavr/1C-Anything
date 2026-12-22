@@ -19,6 +19,14 @@ If Vanessa Automation is not installed, or the scenario uses only common form st
    - `get_event_log_manager`, `get_event_log_test_client`
    - `search_for_steps_by_keywords`, `frequently_used_steps`
 
+## Setup that is checked live (Vanessa Automation 1.2.043, client_mcp 0.6.6, 1C 8.3.27)
+- Load the extension: `db_load_cf` with `inputPath: client_mcp.cfe`, `extension: "client_mcp"`, `updateDb: true`.
+- The extension must not run in safe mode, otherwise `run_scenario` fails with "Установлен безопасный режим". Turning it off is the infobase owner's decision (ask; vanessa-runner: `infobase extensions set-options --safe-mode`).
+- The test user needs "Защита от опасных действий" cleared, as for any external data processor.
+- Default MCP port is 9874 (`http://127.0.0.1:9874/mcp`).
+- Start every scenario with `Дано Я открыл новый сеанс TestClient или подключил уже существующий`.
+- Validate a file before running: `va_call_tool` → `check_syntax` (`filePath`). It reports structure problems but not unknown steps; those fail at run time with "Не найдена процедура или функция для выполнения шага".
+
 ## Gherkin tooling (no 1C required)
 - `gherkin_parse` — parses Russian/English `.feature` files into scenarios, tags, steps, and line numbers.
 - `gherkin_generate` — generates valid Vanessa `.feature` content.

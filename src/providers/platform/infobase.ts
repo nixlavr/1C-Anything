@@ -96,9 +96,10 @@ export async function dumpCf(options: BasePlatformOptions & { readonly outputPat
 }
 
 export async function loadCf(
-  options: BasePlatformOptions & { readonly inputPath: string; readonly updateDb?: boolean },
+  options: BasePlatformOptions & { readonly inputPath: string; readonly updateDb?: boolean; readonly extension?: string },
 ): Promise<Result<RunCommandResult>> {
   const args = ['/LoadCfg', resolve(options.inputPath)];
+  if (options.extension) args.push('-Extension', options.extension);
   if (options.updateDb) args.push('/UpdateDBCfg');
   return execDesigner(options, args, 'load-cf');
 }

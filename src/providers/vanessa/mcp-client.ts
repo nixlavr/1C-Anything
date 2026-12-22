@@ -62,7 +62,7 @@ let rpcCounter = 0;
 
 function endpointUrl(ep: VanessaMcpEndpoint): string {
   const host = ep.host ?? '127.0.0.1';
-  const port = ep.port ?? 8765;
+  const port = ep.port ?? 9874;
   return `http://${host}:${port}/mcp`;
 }
 
@@ -211,7 +211,7 @@ export async function callVanessaMcpTool(
 }
 
 export async function getVanessaStatus(ep: VanessaMcpEndpoint, runId?: string): Promise<Result<Record<string, unknown>>> {
-  const stateRes = await callVanessaMcpTool(ep, 'get_vanessa_automation_state');
+  const stateRes = await callVanessaMcpTool(ep, 'get_vanessa_automation_state', { format: 'json' });
   if (!stateRes.ok) return stateRes;
   const state = (stateRes.value.json ?? {}) as Record<string, unknown>;
   const currentRunId = state.runId as string | undefined;
@@ -220,7 +220,7 @@ export async function getVanessaStatus(ep: VanessaMcpEndpoint, runId?: string): 
     return err('VANESSA_ERROR', `Run ${runId} is not the latest run in session (latest: ${currentRunId ?? 'none'}).`);
   }
 
-  const resultsRes = await callVanessaMcpTool(ep, 'get_test_results');
+  const resultsRes = await callVanessaMcpTool(ep, 'get_test_results', { format: 'json' });
   const results = resultsRes.ok ? resultsRes.value.json ?? resultsRes.value.text : undefined;
 
   return ok({
@@ -244,10 +244,10 @@ export async function startVanessaSession(options: {
   readonly port?: number;
   readonly startTimeoutSec?: number;
 }): Promise<Result<{ readonly endpoint: string; readonly alreadyRunning: boolean; readonly pid?: number }>> {
-  const ep: VanessaMcpEndpoint = { host: options.host ?? '127.0.0.1', port: options.port ?? 8765, timeoutMs: 5000 };
+  const ep: VanessaMcpEndpoint = { host: options.host ?? '127.0.0.1', port: options.port ?? 9874, timeoutMs: 5000 };
   const url = endpointUrl(ep);
 
-  const probe = await callVanessaMcpTool(ep, 'get_vanessa_automation_state');
+  const probe = await callVanessaMcpTool(ep, 'get_vanessa_automation_state', { format: 'json' });
   if (probe.ok) {
     return ok({ endpoint: url, alreadyRunning: true });
   }
@@ -280,7 +280,7 @@ export async function startVanessaSession(options: {
   const deadline = Date.now() + (options.startTimeoutSec ?? 120) * 1000;
   let lastError = 'no response';
   while (Date.now() < deadline) {
-    const ready = await callVanessaMcpTool(ep, 'get_vanessa_automation_state');
+    const ready = await callVanessaMcpTool(ep, 'get_vanessa_automation_state', { format: 'json' });
     if (ready.ok) {
       return ok({ endpoint: url, alreadyRunning: false, pid: spawnRes.value.pid });
     }

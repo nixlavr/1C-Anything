@@ -157,7 +157,7 @@ function resolveVanessaEndpoint(input: { host?: string; port?: number; timeoutMs
   const cfgVanessa = cfgRes.ok ? cfgRes.value.vanessa : undefined;
   return {
     host: input.host ?? cfgVanessa?.host ?? '127.0.0.1',
-    port: input.port ?? cfgVanessa?.port ?? 8765,
+    port: input.port ?? cfgVanessa?.port ?? 9874,
     timeoutMs: input.timeoutMs,
   };
 }
@@ -271,15 +271,20 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   defineTool({
     name: 'db_load_cf',
     family: 'platform',
-    description: 'Load a .cf configuration file into a 1C infobase.',
+    description: 'Load a .cf configuration file, or a .cfe extension (with "extension"), into a 1C infobase.',
     source: 'platform-cli',
     readOnly: false,
     destructive: true,
-    inputShape: { ...dbTargetFields, inputPath: z.string(), updateDb: z.boolean().optional() },
+    inputShape: {
+      ...dbTargetFields,
+      inputPath: z.string(),
+      updateDb: z.boolean().optional(),
+      extension: z.string().optional().describe('Extension name when loading a .cfe file'),
+    },
     async run(input) {
       const r = resolveDbOptions(input);
       if (!r.ok) return r;
-      return loadCf({ ...r.value.opts, inputPath: input.inputPath, updateDb: input.updateDb });
+      return loadCf({ ...r.value.opts, inputPath: input.inputPath, updateDb: input.updateDb, extension: input.extension });
     },
   }),
   defineTool({
