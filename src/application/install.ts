@@ -175,7 +175,8 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
     ]);
   }
 
-  const launcher = mcpLauncher();
+  // A user-level entry runs in every project, the 1c-anything checkout included: resolve npx from the home folder.
+  const launcher = mcpLauncher(undefined, undefined, options.global ? { prefix: home } : {});
   const actions: SetupAction[] = [];
   const skipped: { id: SetupAction['id']; reason: string }[] = [];
 
@@ -184,7 +185,7 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
     title: `Register the 1c-anything MCP server${options.global ? ' for every project of this user' : ''}`,
     target: mcpConfig.file,
     note:
-      `${existsSync(mcpConfig.file) ? 'adds one entry, the current file is kept as .bak' : 'new file'}; starts as: ${[launcher.command, ...launcher.args].join(' ')}` +
+      `${existsSync(mcpConfig.file) ? 'adds one entry, the current file is kept as .bak' : 'new file'}; starts as: ${[launcher.command, ...launcher.args].map(shellArg).join(' ')}` +
       (v8path ? `; env V8PATH=${v8path}` : ''),
   });
 
@@ -320,7 +321,8 @@ export async function verifySetup(
   try {
     const entry = readMcpServerEntry(file, format) as { command?: unknown; args?: unknown } | undefined;
     entryEnv = mcpEntryEnv(entry, format);
-    const command = Array.isArray(entry?.command) ? entry.command.join(' ') : [entry?.command, ...((entry?.args as string[]) ?? [])].join(' ');
+    const parts = Array.isArray(entry?.command) ? (entry.command as unknown[]) : [entry?.command, ...((entry?.args as unknown[]) ?? [])];
+    const command = parts.map((p) => shellArg(String(p))).join(' ');
     checks.push(
       entry
         ? { id: 'mcp-config', ok: true, required: true, detail: `${label}: ${command}${entryEnv.V8PATH ? ` (V8PATH=${entryEnv.V8PATH})` : ''}` }

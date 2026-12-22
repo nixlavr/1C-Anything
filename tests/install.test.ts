@@ -53,6 +53,28 @@ test('setup: a copy in the npx cache registers the pinned package, a clone regis
   assert.deepEqual(local.args, [join('/src/1C-Anything', 'bin', '1ca.mjs'), 'mcp']);
 });
 
+test('setup: a user-level npx entry resolves the package from a fixed folder, not from the project it runs in', () => {
+  const version = packageVersion();
+  // Inside a checkout of 1c-anything npx would take the checkout for this version and find no command to run.
+  assert.deepEqual(mcpLauncher('/home/u/.npm/_npx/ab12/node_modules/1c-anything', 'linux', { prefix: '/home/u' }).args, [
+    '-y',
+    '--prefix',
+    '/home/u',
+    `1c-anything@${version}`,
+    'mcp',
+  ]);
+  assert.deepEqual(mcpLauncher('C:\\npm-cache\\_npx\\ab12\\node_modules\\1c-anything', 'win32', { prefix: 'C:\\Users\\Nix Lavr' }).args, [
+    '/c',
+    'npx',
+    '-y',
+    '--prefix',
+    'C:\\Users\\Nix Lavr',
+    `1c-anything@${version}`,
+    'mcp',
+  ]);
+  assert.deepEqual(mcpLauncher('/src/1C-Anything', 'linux', { prefix: '/home/u' }).args, [join('/src/1C-Anything', 'bin', '1ca.mjs'), 'mcp'], 'a clone runs itself');
+});
+
 test('setup: plan, apply and verify in an empty project', async () => {
   const dir = mkdtempSync(join(tmpdir(), '1ca-setup-'));
   try {

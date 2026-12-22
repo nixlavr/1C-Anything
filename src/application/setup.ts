@@ -182,10 +182,19 @@ export function packageVersion(): string {
 /**
  * A copy run by npx lives in the npx cache, which npm may clear: agents then start the published package with
  * npx, pinned to this version. A clone or a global install stays where it is and is started with Node directly.
+ *
+ * `prefix` (for a user-level config, which every project shares) makes npx resolve the package from that folder
+ * instead of the agent's working directory: inside a checkout of 1c-anything itself npx takes the checkout for the
+ * requested version, installs nothing and finds no `1c-anything` command, so the server never starts there.
+ * The folder must exist; the home folder always does.
  */
-export function mcpLauncher(root: string = resolvePackageRoot(), platform: NodeJS.Platform = process.platform): McpLauncher {
+export function mcpLauncher(
+  root: string = resolvePackageRoot(),
+  platform: NodeJS.Platform = process.platform,
+  options: { readonly prefix?: string } = {},
+): McpLauncher {
   if (/[\\/]_npx[\\/]/.test(root)) {
-    const args = ['-y', `1c-anything@${packageVersion()}`, 'mcp'];
+    const args = ['-y', ...(options.prefix ? ['--prefix', options.prefix] : []), `1c-anything@${packageVersion()}`, 'mcp'];
     return platform === 'win32' ? { command: 'cmd', args: ['/c', 'npx', ...args], kind: 'npx' } : { command: 'npx', args, kind: 'npx' };
   }
   return { command: 'node', args: [join(root, 'bin', '1ca.mjs'), 'mcp'], kind: 'node' };
