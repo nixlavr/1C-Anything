@@ -9,6 +9,8 @@
 - [**vanessa-automation**](https://github.com/Pr-Mex/vanessa-automation) — мост ко всем 44 живым MCP-инструментам (формы, таблицы, диалоги, TestClient, логи), работа с Gherkin `.feature`.
 - [**v8std**](https://github.com/zeegin/v8std) — тексты всех стандартов разработки 1С (321 стандарт, 1578 пунктов, `std.json`), офлайн-индекс диагностик АПК (`acc-diagnostics.json`) и источников (`diagnostic-sources.json`).
 
+Сайт с описанием, установкой и примерами: **https://nixlavr.github.io/1C-Anything/**
+
 ## Быстрый старт
 
 ```bash
@@ -170,6 +172,16 @@ npm run test:live   # живая 1С: временные базы; TestManager �
 # плюс Vanessa Automation по MCP, если заданы пути к её файлам:
 VA_EPF=/path/vanessa-automation-single.epf CLIENT_MCP_CFE=/path/client_mcp.cfe npm run test:live
 ```
+
+## Сайт
+
+Исходники в `website/`: страницы на Markdown (`website/pages`), стили по UI-киту NexForm Enterprise (`website/assets`), шрифты Golos Text и JetBrains Mono (OFL). Таблица инструментов, фразы Gherkin, навыки и счётчики собираются из кода, поэтому сайт не расходится с реестром.
+
+```bash
+npm run build && npm run website     # собрать в website/_site и проверить ссылки и якоря
+```
+
+Публикация — `.github/workflows/pages.yml` при пуше в `main`: в настройках репозитория выберите Pages → Source: GitHub Actions.
 
 ## Источники и благодарности
 

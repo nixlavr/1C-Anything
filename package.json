@@ -38,6 +38,9 @@
     "test:live": "node --import tsx --test tests/live/*.live.test.ts",
     "check": "npm run typecheck && npm run build && npm run test:src",
     "import:v8std": "node scripts/import-v8std.mjs",
+    "website:build": "node scripts/website.mjs build",
+    "website:check": "node scripts/website.mjs check",
+    "website": "node scripts/website.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -49,6 +52,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "marked": "^18.4.4",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   },
@@ -65,5 +69,10 @@
     "v8std",
     "playwright",
     "cli"
-  ]
+  ],
+  "homepage": "https://nixlavr.github.io/1C-Anything/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nixlavr/1C-Anything.git"
+  }
 }
