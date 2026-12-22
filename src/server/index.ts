@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { packageVersion } from '../application/setup.js';
 import { TOOL_REGISTRY, executeTool } from '../contracts/index.js';
 import { readStandardsRules } from '../providers/standards/index.js';
 
@@ -13,7 +14,7 @@ const INSTRUCTIONS = [
 ].join(' ');
 
 export function createMcpServer(): McpServer {
-  const server = new McpServer({ name: '1c-anything', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: '1c-anything', version: packageVersion() }, { instructions: INSTRUCTIONS });
 
   for (const tool of TOOL_REGISTRY) {
     server.registerTool(
