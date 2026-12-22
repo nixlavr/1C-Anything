@@ -28,8 +28,11 @@ test('testclient: bundled example maps completely, outline is expanded', async (
     'Создание номенклатуры Монитор 27 4K #2',
     'Создание и проведение поступления через TestClient',
   ]);
-  assert.equal(scenarios[1].steps[4].value, 'Монитор 27 4K');
-  assert.deepEqual(scenarios[1].steps[7].rows, [{ Наименование: 'Монитор 27 4K' }]);
+  const outline = scenarios[1].steps;
+  assert.equal(outline.find((x) => x.action === 'fill')?.value, 'Монитор 27 4K');
+  assert.deepEqual(outline.find((x) => x.action === 'assertTable')?.rows, [{ Наименование: 'Монитор 27 4K' }]);
+  const select = scenarios[2].steps.find((x) => x.action === 'select');
+  assert.deepEqual([select?.value, select?.byString], ['Ноутбук Pro 14', true]);
 });
 
 test('testclient: steps that cannot be executed are rejected, never skipped', () => {
@@ -51,18 +54,22 @@ test('testclient: phrases map to actions with their parameters', () => {
 	И в таблице "Т" я активизирую поле с именем "ТЦена"
 	И в таблице "Т" я ввожу текст "100"
 	И я снимаю флаг с именем "Услуга"
+	И в панели разделов я выбираю "Склад"
+	И в панели функций я выбираю "Остатки"
 	И таблица "Т" стала равной:
 		| 'Цена' |
 		| '100'  |
 	И в таблице "Т" количество строк по колонке "Цена" не меньше 150
 	И запрос к базе 'ВЫБРАТЬ "а"' возвращает 1 строку
-	Тогда открылось окно "Док (создание)" в течение 7 секунд`);
+	И я жду открытия окна "Док (создание)" в течение 7 секунд`);
   assert.ok(res.ok, JSON.stringify(res));
   const steps = res.value.scenarios[0].steps.map(({ text: _t, line: _l, ...rest }) => rest);
   assert.deepEqual(steps, [
     { action: 'activate', table: 'Т', field: 'ТЦена' },
     { action: 'fill', table: 'Т', field: 'ТЦена', value: '100' },
     { action: 'setCheckbox', field: 'Услуга', checked: false },
+    { action: 'selectCommand', section: 'Склад' },
+    { action: 'selectCommand', command: 'Остатки' },
     { action: 'assertTable', table: 'Т', rows: [{ Цена: '100' }], exact: true },
     { action: 'readTable', table: 'Т', columns: ['Цена'], minRows: 150, maxRows: 150 },
     { action: 'assertQuery', query: 'ВЫБРАТЬ "а"', expectedCount: 1 },
@@ -79,15 +86,14 @@ test('testclient: command interface and spreadsheet phrases', async () => {
     steps.filter((s) => s.action === 'selectCommand').map(({ text: _t, line: _l, ...rest }) => rest),
     [
       { action: 'selectCommand', section: 'Закупки', command: 'Остатки товаров' },
-      { action: 'selectCommand', section: 'Закупки' },
-      { action: 'selectCommand', command: 'Поступление товаров' },
+      { action: 'selectCommand', section: 'Закупки', command: 'Поступление товаров' },
     ],
   );
   const sheets = steps.filter((s) => s.action === 'assertSpreadsheet');
   assert.deepEqual(sheets[0].rows, [['Остатки товаров', ''], ['Товар', 'Остаток'], ['Монитор', '1 234,50'], ['Сформировано *', '']]);
   assert.equal(sheets[0].wildcard, true);
   assert.deepEqual([sheets[1].cell, sheets[1].expected], ['R4C3', '1 234,50']);
-  assert.deepEqual([sheets[2].field, sheets[2].contains], ['', ['Поступление товаров № *']]);
+  assert.deepEqual([sheets[2].field, sheets[2].contains], ['SpreadsheetDocument', ['Поступление товаров']]);
 
   assert.match(JSON.stringify(plan('Сценарий: С\n\tИ табличный документ "Р" равен:')), /needs a table/);
   assert.match(JSON.stringify(normalizePlan({ steps: [{ action: 'assertSpreadsheet' }] })), /requires one of rows, contains, cell/);

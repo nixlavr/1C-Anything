@@ -45,6 +45,8 @@ By default a run starts its own TestClient and stops it afterwards. Attached run
 
 ## Behaviour to know
 
+- One `.feature` can run in both engines: `examples/testclient/reports.feature` passes in `tc_run_feature` and in Vanessa. Phrases marked as extensions in `tc_steps` (for example `запрос к базе ...`) exist only here.
+- In tables with reference values prefer `я выбираю по строке` (first item containing the text) — it is a Vanessa phrase too.
 - `select` needs an exact value; `Наименование (Код)` items match by name only if the name is unique in the list.
 - `assertField` compares the whole displayed text, formatted as on screen (`480 000,00`). Use `contains: true` for a part.
 - User messages are hidden while a modal error window is open: close it with `dialog` first.

@@ -29,7 +29,7 @@ export const TEST_ACTIONS: Readonly<Record<string, { readonly required: readonly
   activate: { required: ['field'], description: 'Activate a field. Optional table' },
   activatePage: { required: ['page'], description: 'Open a form page by element name or title' },
   fill: { required: ['field', 'value'], description: 'Type text into a field. Optional table for the current row' },
-  select: { required: ['field', 'value'], description: 'Pick an exact value from the drop-down list; fails if there is no such value. Optional table' },
+  select: { required: ['field', 'value'], description: 'Pick an exact value from the drop-down list ("Name (Code)" items match a unique name); byString=true picks the first item containing the text. Optional table' },
   setCheckbox: { required: ['field'], description: 'Set the checkbox to "checked" (default true). Optional table' },
   click: { required: ['button'], description: 'Press a form button by element name or title. Optional table to activate first' },
   dialog: { required: ['button'], description: 'Press a button in the active question/warning window' },
@@ -96,9 +96,13 @@ function rule(pattern: string, build: Rule['build'], needsTable = false): Rule {
 }
 
 const TIMEOUT = '(?: в течение {N} секунд[а-я]*)?';
-const CHOOSE = 'я выбираю (?:точное значение|по строке)';
+const CHOOSE = 'я выбираю (точное значение|по строке)';
+
+const byString = (mode: string) => (mode.toLowerCase() === 'по строке' ? { byString: true } : {});
 
 const RULES: readonly Rule[] = [
+  // Vanessa needs this step to connect; here the runner has already connected the client.
+  rule('я открыл новый сеанс TestClient или подключил уже существующий', () => ({ action: 'pause', ms: 0 })),
   rule('(?:я )?открываю навигационную ссылку {Q}', (x) => ({ action: 'openLink', link: x.q(1) })),
   rule('в командном интерфейсе я выбираю {Q} {Q}', (x) => ({ action: 'selectCommand', section: x.q(1), command: x.q(2) })),
   rule('в панели разделов я выбираю {Q}', (x) => ({ action: 'selectCommand', section: x.q(1) })),
@@ -121,7 +125,8 @@ const RULES: readonly Rule[] = [
     cell: x.q(2),
     expected: x.q(3),
   })),
-  rule(`(?:открылось окно|я жду открытия (?:окна|формы)) {Q}${TIMEOUT}`, (x) => ({
+  rule('открылось окно {Q}', (x) => ({ action: 'waitForm', title: x.q(1) })),
+  rule(`я жду открытия (?:окна|формы) {Q}${TIMEOUT}`, (x) => ({
     action: 'waitForm',
     title: x.q(1),
     ...(x.n(2) !== undefined ? { timeoutSec: x.n(2) } : {}),
@@ -146,7 +151,7 @@ const RULES: readonly Rule[] = [
   }),
   rule(`в таблице {Q} из выпадающего списка(?: с именем)? {Q} ${CHOOSE} {Q}`, (x, s) => {
     s.lastField.set(x.q(1), x.q(2));
-    return { action: 'select', table: x.q(1), field: x.q(2), value: x.q(3) };
+    return { action: 'select', table: x.q(1), field: x.q(2), value: x.q(4), ...byString(x.m[3]) };
   }),
   rule('в таблице {Q} я нажимаю на кнопку(?: с именем)? {Q}', (x) => ({ action: 'click', table: x.q(1), button: x.q(2) })),
   rule('в таблице {Q} я завершаю редактирование строки', (x) => ({ action: 'endEdit', table: x.q(1) })),
@@ -186,7 +191,7 @@ const RULES: readonly Rule[] = [
     contains: true,
   })),
   rule('в поле(?: с именем)? {Q} я ввожу текст {Q}', (x) => ({ action: 'fill', field: x.q(1), value: x.q(2) })),
-  rule(`из выпадающего списка(?: с именем)? {Q} ${CHOOSE} {Q}`, (x) => ({ action: 'select', field: x.q(1), value: x.q(2) })),
+  rule(`из выпадающего списка(?: с именем)? {Q} ${CHOOSE} {Q}`, (x) => ({ action: 'select', field: x.q(1), value: x.q(3), ...byString(x.m[2]) })),
   rule('я нажимаю в диалоге на кнопку {Q}', (x) => ({ action: 'dialog', button: x.q(1) })),
   rule('я нажимаю на кнопку(?: с именем)? {Q}', (x) => ({ action: 'click', button: x.q(1) })),
   rule('я активизирую поле(?: с именем)? {Q}', (x) => ({ action: 'activate', field: x.q(1) })),
@@ -199,11 +204,12 @@ const RULES: readonly Rule[] = [
 ];
 
 export const SUPPORTED_STEP_PHRASES: readonly string[] = [
+  'я открыл новый сеанс TestClient или подключил уже существующий (в tc_* ничего не делает: клиент уже подключен)',
   'я открываю навигационную ссылку "e1cib/list/Документ.Имя"',
   'открылось окно "Заголовок" / я жду открытия окна "Заголовок" в течение 20 секунд',
   'я жду закрытия окна "Заголовок" в течение 20 секунд',
   'в поле с именем "Реквизит" я ввожу текст "значение"',
-  'из выпадающего списка с именем "Реквизит" я выбираю точное значение "значение"',
+  'из выпадающего списка с именем "Реквизит" я выбираю точное значение "значение" / я выбираю по строке "часть"',
   'я нажимаю на кнопку с именем "ФормаПровестиИЗакрыть"',
   'я активизирую поле с именем "Реквизит"',
   'элемент формы с именем "Реквизит" стал равен "значение"',
@@ -227,7 +233,7 @@ export const SUPPORTED_STEP_PHRASES: readonly string[] = [
   'я перехожу к закладке с именем "Страница"',
   'я жду, что в сообщениях пользователю будет подстрока "текст" в течение 10 секунд',
   'элемент формы с именем "Реквизит" содержит текст "часть"',
-  'запрос к базе \'ВЫБРАТЬ ...\' возвращает не меньше 2 строк',
+  'запрос к базе \'ВЫБРАТЬ ...\' возвращает не меньше 2 строк (расширение, в Vanessa нет)',
   'я жду 2 секунды',
 ];
 

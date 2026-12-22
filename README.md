@@ -93,6 +93,8 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 
 Есть командный интерфейс (разделы и команды), проверка отчётов и печатных форм (табличные документы: целиком, по значениям, по ячейке, с шаблоном `*`).
 
+Один `.feature` можно запускать и здесь, и в Vanessa: `examples/testclient/reports.feature` проверен в обоих движках. `запрос к базе ...` есть только здесь.
+
 Поддерживается часть фраз Vanessa Automation (`1ca tc steps`). Неподдержанный шаг — ошибка до запуска 1С, а не пропуск. Для полной библиотеки шагов используйте `va_*`.
 
 Что нужно:
@@ -133,6 +135,8 @@ npm run typecheck
 npm run build
 npm run test:src
 npm run test:live   # живая 1С: создаёт временную базу и гоняет TestManager → TestClient
+# плюс Vanessa Automation по MCP, если заданы пути к её файлам:
+VA_EPF=/path/vanessa-automation-single.epf CLIENT_MCP_CFE=/path/client_mcp.cfe npm run test:live
 ```
 
 ## Источники и благодарности
