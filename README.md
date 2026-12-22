@@ -1,5 +1,10 @@
 # 1C-Anything
 
+[![Сайт](https://img.shields.io/badge/сайт-nixlavr.github.io%2F1C--Anything-2f6be0)](https://nixlavr.github.io/1C-Anything/)
+[![Website](https://github.com/nixlavr/1C-Anything/actions/workflows/pages.yml/badge.svg)](https://github.com/nixlavr/1C-Anything/actions/workflows/pages.yml)
+
+**Документация: [https://nixlavr.github.io/1C-Anything/](https://nixlavr.github.io/1C-Anything/)** — [установка](https://nixlavr.github.io/1C-Anything/install.html) · [инструменты](https://nixlavr.github.io/1C-Anything/tools.html) · [тестирование](https://nixlavr.github.io/1C-Anything/testing.html) · [примеры](https://nixlavr.github.io/1C-Anything/examples.html)
+
 Единый AI-инструментарий на **Node.js / TypeScript** для работы с **1С:Предприятие 8.3**:
 разработка, анализ/генерация/валидация XML, операции с информационными базами, работа в живой базе через веб-клиент и Vanessa Automation (открытие форм, заполнение данных, тестирование), а также локальный поиск по стандартам и диагностикам v8std/ACC/BSLLS.
 
@@ -8,8 +13,6 @@
 - [**vanessa-runner**](https://github.com/vanessa-opensource/vanessa-runner) — единые операции с ИБ/конфигурацией/расширениями/EPF, поддержка `autumn-properties.json` и `VRUNNER_*`, HTTP MCP-клиент для Vanessa Automation.
 - [**vanessa-automation**](https://github.com/Pr-Mex/vanessa-automation) — мост ко всем 44 живым MCP-инструментам (формы, таблицы, диалоги, TestClient, логи), работа с Gherkin `.feature`.
 - [**v8std**](https://github.com/zeegin/v8std) — тексты всех стандартов разработки 1С (321 стандарт, 1578 пунктов, `std.json`), офлайн-индекс диагностик АПК (`acc-diagnostics.json`) и источников (`diagnostic-sources.json`).
-
-Сайт с описанием, установкой и примерами: **https://nixlavr.github.io/1C-Anything/**
 
 ## Быстрый старт
 
