@@ -2,12 +2,18 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { TOOL_REGISTRY, executeTool } from '../contracts/index.js';
+import { readStandardsRules } from '../providers/standards/index.js';
+
+const INSTRUCTIONS = [
+  '1c-anything: tools for 1C:Enterprise development, infobases, UI testing and the 1C development standards.',
+  'Every 1C code, query, form or metadata change must follow the 1C development standards:',
+  'read the key rules (prompt 1c_coding_standards, or `1ca standards rules`) before writing code,',
+  'look up the standards for the task with standards_search / standards_catalog / standards_get,',
+  'check the result against them, and cite std numbers for non-obvious decisions and deviations.',
+].join(' ');
 
 export function createMcpServer(): McpServer {
-  const server = new McpServer({
-    name: '1c-anything',
-    version: '0.1.0',
-  });
+  const server = new McpServer({ name: '1c-anything', version: '0.1.0' }, { instructions: INSTRUCTIONS });
 
   for (const tool of TOOL_REGISTRY) {
     server.registerTool(
@@ -58,7 +64,7 @@ export function createMcpServer(): McpServer {
               'Workflow:',
               '1. Call env_doctor and config_info to verify tools and database.',
               '2. Inspect existing metadata/forms/extensions via cf_info, meta_info, form_info, cfe_scan.',
-              '3. Check relevant 1C standards via standards_search.',
+              '3. Follow the 1C development standards: read the key rules (prompt 1c_coding_standards), look up the standards for this kind of change (standards_search / standards_get), and check the code against them before loading it.',
               '4. Apply changes, validate XML (xml_validate / form_validate / meta_validate / epf_validate).',
               '5. Load into infobase (db_load_xml / epf_build), update DB (db_update), run db_syntax_check.',
               '6. Verify in live UI via web_form_action/web_exec or tc_run_scenario/tc_run_feature (TestManager + TestClient) or va_start/va_run_feature.',
@@ -98,6 +104,35 @@ export function createMcpServer(): McpServer {
   );
 
   server.registerPrompt(
+    '1c_coding_standards',
+    {
+      description: 'The key 1C development standards an agent must follow when writing or changing 1C code, and how to look up the rest.',
+    },
+    async () => {
+      const rules = readStandardsRules();
+      return {
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                'Follow these 1C development standards in all code you write or change in this task.',
+                'Before writing: for each kind of change, find its standards with standards_search / standards_catalog and read the clauses with standards_get.',
+                'After writing: check every changed method against these rules and the clauses you looked up; fix what does not comply.',
+                'In the report: cite std numbers for non-obvious decisions and name every deliberate deviation.',
+                'Do not reformat or rename existing code outside the task; mention its violations instead.',
+                '',
+                rules.ok ? rules.value : `(rules unavailable: ${rules.error.message}; use standards_search)`,
+              ].join('\n'),
+            },
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerPrompt(
     '1c_review_standards',
     {
       description: 'Guided workflow to audit a 1C configuration or extension against v8std/ACC/BSLLS standards.',
@@ -115,8 +150,8 @@ export function createMcpServer(): McpServer {
               `Review 1C sources at ${path} against standards:`,
               '1. Inspect structure with cf_info / cfe_scan.',
               '2. Validate XML files and forms with cf_validate, form_validate, meta_validate.',
-              '3. Look up any findings via standards_search / standards_get_diagnostic.',
-              '4. Summarize issues with severity, evidence paths, and recommended fixes.',
+              '3. Check modules against the key rules (prompt 1c_coding_standards) and the standards for each area (standards_search / standards_get); explain diagnostics with standards_get_diagnostic.',
+              '4. Summarize issues with severity, the violated clause (std456:5), evidence paths, and recommended fixes.',
             ].join('\n'),
           },
         },

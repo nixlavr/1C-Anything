@@ -7,7 +7,7 @@
 - [**cc-1c-skills**](https://github.com/Nikolay-Shirokov/cc-1c-skills) — Playwright-движок автоматизации веб-клиента (`runtime/web-engine/`), XML-спецификации (`docs/specs/`), хуки (`hooks/`), формат `.v8-project.json` и Agent Skills.
 - [**vanessa-runner**](https://github.com/vanessa-opensource/vanessa-runner) — единые операции с ИБ/конфигурацией/расширениями/EPF, поддержка `autumn-properties.json` и `VRUNNER_*`, HTTP MCP-клиент для Vanessa Automation.
 - [**vanessa-automation**](https://github.com/Pr-Mex/vanessa-automation) — мост ко всем 44 живым MCP-инструментам (формы, таблицы, диалоги, TestClient, логи), работа с Gherkin `.feature`.
-- [**v8std**](https://github.com/zeegin/v8std) — встроенный офлайн-индекс диагностик АПК (`acc-diagnostics.json`) и источников (`diagnostic-sources.json`).
+- [**v8std**](https://github.com/zeegin/v8std) — тексты всех стандартов разработки 1С (321 стандарт, 1578 пунктов, `std.json`), офлайн-индекс диагностик АПК (`acc-diagnostics.json`) и источников (`diagnostic-sources.json`).
 
 ## Быстрый старт
 
@@ -46,7 +46,7 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 }
 ```
 
-## Группы инструментов (58 инструментов MCP / CLI)
+## Группы инструментов (60 инструментов MCP / CLI)
 
 | Группа | Инструменты | Описание |
 |--------|-------------|----------|
@@ -55,11 +55,12 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 | **web** (8) | `web_start`, `web_status`, `web_sessions`, `web_stop`, `web_shot`, `web_exec`, `web_run`, `web_form_action` | Автоматизация веб-клиента 1С через Playwright (открытие форм, заполнение полей, клики, таблицы, скриншоты, параллельные сессии) |
 | **vanessa** (8) | `va_list_tools`, `va_start`, `va_status`, `va_run_feature`, `va_stop`, `va_call_tool`, `gherkin_parse`, `gherkin_generate` | Мост к живому MCP-серверу Vanessa Automation (`/TESTMANAGER`, 44 инструмента), парсер и генератор Gherkin `.feature` |
 | **testclient** (7) | `tc_run_feature`, `tc_run_scenario`, `tc_inspect`, `tc_start`, `tc_status`, `tc_stop`, `tc_steps` | Тестирование форм штатными средствами платформы: менеджер тестирования управляет клиентом тестирования. Vanessa Automation не требуется |
-| **standards** (3) | `standards_search`, `standards_get_diagnostic`, `standards_sources` | Локальный поиск по базе АПК / v8std / BSLLS / EDT |
+| **standards** (5) | `standards_search`, `standards_get`, `standards_catalog`, `standards_get_diagnostic`, `standards_sources` | Тексты стандартов 1С по пунктам, поиск, оглавление; диагностики АПК / BSLLS / EDT со ссылками на пункты |
 
 ### MCP Prompts
 - `1c_develop_feature` — сквозной сценарий разработки, валидации, загрузки и проверки доработки.
 - `1c_test_in_web` — тестирование сценария в веб-клиенте 1С со скриншотом-доказательством.
+- `1c_coding_standards` — ключевые правила стандартов и порядок работы с ними (подключайте в начале задачи).
 - `1c_review_standards` — аудит конфигурации/расширения по стандартам v8std/АПК.
 
 ## CLI примеры
@@ -68,6 +69,7 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 1ca tools
 1ca doctor
 1ca standards search "запрос в цикле"
+1ca standards std std783:1.3
 1ca xml cf-init ./build/cfg MyApp
 1ca xml form-validate ./src/Catalogs/Items/Forms/ItemForm
 1ca va parse ./features/login.feature
@@ -75,6 +77,21 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 1ca web start http://localhost:8081/dev --session=dev
 1ca call web_form_action --input '{"session":"dev","link":"Справочник.Номенклатура","click":"Создать"}'
 ```
+
+## Стандарты разработки: как заставить агента их соблюдать
+
+Тексты стандартов лежат в `data/standards/std.json`: 321 стандарт, 1578 пунктов, с примерами «Правильно/Неправильно» и ссылками на диагностики. Взяты из [v8std](https://github.com/zeegin/v8std), лицензия CC0. Источники инструкции для агента:
+
+- **Навык `1c-standards`** (`skills/1c-standards/SKILL.md` + `RULES.md`): когда и какие стандарты смотреть, как проверять себя и что писать в отчёте; `RULES.md` — краткий свод ключевых правил со ссылками на пункты. Ставится вместе с остальными навыками (`1ca setup --agent <агент> --with-skills`).
+- **MCP**: сервер в `instructions` требует следовать стандартам; промпт `1c_coding_standards` отдаёт свод правил целиком.
+- **AGENTS.md / CLAUDE.md 1С-проекта** — для агентов без навыков:
+  ```bash
+  1ca standards agents-md ./my-1c-project/AGENTS.md   # добавит или обновит блок, свой текст файла сохранится
+  1ca standards agents-md                             # только напечатать блок
+  ```
+- **Хук `standards-reminder`** (Claude Code): перед первой правкой `.bsl` в сессии напоминает ключевые правила; выключается через `"standardsReminder": "off"` в `.v8-project.json`.
+
+Обновление текстов из свежего v8std: `npm run import:v8std` (по умолчанию из `revence/v8std`).
 
 ## Тестирование через менеджер и клиент тестирования
 
@@ -108,7 +125,7 @@ node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-projec
 bin/1ca.mjs                  # Исполняемая точка входа CLI и MCP
 src/
 ├── domain/                  # Result, ToolError, ToolEnvelope, конфиг ИБ
-├── contracts/               # 58 Zod-контрактов инструментов (единый источник для CLI и MCP)
+├── contracts/               # 60 Zod-контрактов инструментов (единый источник для CLI и MCP)
 ├── providers/
 │   ├── platform/            # Автопоиск бинарников, загрузчик конфигов, runner, 1cv8 CLI
 │   ├── xml/                 # Чистый Node.js парсер/генератор/валидатор XML 1С
@@ -121,7 +138,7 @@ src/
 └── cli/index.ts             # Унифицированный CLI (commander)
 runtime/web-engine/          # Движок автоматизации веб-клиента 1С (Playwright Core)
 runtime/test-manager/        # Обработка менеджера тестирования (исходники EPF)
-data/standards/              # Индекс диагностик АПК и BSLLS (из v8std)
+data/standards/              # Тексты стандартов 1С и индекс диагностик АПК/BSLLS (из v8std)
 skills/                      # Единые Agent Skills (SKILL.md)
 hooks/                       # Хуки support-guard и skill-suggester (Node.js)
 docs/specs/                  # Спецификации XML/DSL/Web-форматов 1С

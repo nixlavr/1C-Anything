@@ -21,7 +21,7 @@ Use `1c-anything` tools whenever working with:
 
 1. **Check environment first**: `env_doctor` and `config_info` (or `1ca doctor`).
 2. **Inspect before editing**: `cf_info`, `meta_info`, `form_info`, `role_info`, `skd_info`, `cfe_scan`.
-3. **Verify standards**: `standards_search` / `standards_get_diagnostic`.
+3. **Follow the 1C development standards** (skill `1c-standards`): read `RULES.md`, look up the standards for the change (`standards_search` / `standards_get`), and check the code against them before loading it.
 4. **Validate XML artifacts**: `xml_validate`, `cf_validate`, `meta_validate`, `form_validate`, `epf_validate`.
 5. **Apply to infobase**: `db_load_xml` / `db_load_cf` / `epf_build` → `db_update` → `db_syntax_check`.
 6. **Test in live UI**:

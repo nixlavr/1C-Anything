@@ -83,6 +83,10 @@ test('mcp: stdio server responds to initialize, tools/list, tools/call, and prom
 
     const prompts = await client.listPrompts();
     assert.ok(prompts.prompts.some((p) => p.name === '1c_develop_feature'));
+    assert.match(client.getInstructions() ?? '', /1C development standards/);
+    const rules = await client.getPrompt({ name: '1c_coding_standards' });
+    const rulesText = (rules.messages[0].content as { text: string }).text;
+    assert.match(rulesText, /std783:1\.3/);
   } finally {
     await client.close();
   }

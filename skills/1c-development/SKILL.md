@@ -20,5 +20,8 @@ description: Create, inspect, validate, build, and deploy 1C configurations (CF)
 - `db_dump_dt`, `db_load_dt`, `db_update`, `db_syntax_check`, `db_run`
 - `epf_build`, `epf_dump`
 
+## Code standards
+Every module, query, form or metadata change follows the 1C development standards: see the `1c-standards` skill (`RULES.md` for the key rules, `standards_search` / `standards_get` for the rest).
+
 ## Reference Specifications
 See `docs/specs/` for exact 1C XML format specs (`1c-configuration-spec.md`, `1c-form-spec.md`, `1c-extension-spec.md`, `1c-dcs-spec.md`, `1c-role-spec.md`, `build-spec.md`).

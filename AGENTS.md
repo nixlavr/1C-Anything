@@ -7,3 +7,5 @@
 - Always run `npm run typecheck && npm run build && npm run test:src` before committing changes.
 - Preserve UTF-8 BOM + CRLF when emitting 1C XML source files (`write1CXmlFile`).
 - Redact passwords in command logs and config inspection output.
+- BSL code in this repo (`runtime/`, test fixtures) follows the 1C development standards: `skills/1c-standards/RULES.md`.
+- `data/standards/std.json` is generated: change `scripts/import-v8std.mjs` and run `npm run import:v8std`, never edit it by hand.

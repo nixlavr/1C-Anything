@@ -5,9 +5,12 @@ import {
   installSkills,
   listBundledSkills,
   registerMcpForAgent,
+  standardsAgentsBlock,
   uninstallSkills,
+  writeStandardsAgentsBlock,
 } from '../application/setup.js';
 import { TOOL_REGISTRY, executeTool } from '../contracts/index.js';
+import { readStandardsRules } from '../providers/standards/index.js';
 import { startStdioMcpServer } from '../server/index.js';
 
 function printResult(value: unknown, asJson: boolean): void {
@@ -155,9 +158,59 @@ standardsCmd
       severity: opts.severity,
     });
   });
-standardsCmd.command('get <code>').action(async (code) => {
-  await runAndPrint('standards_get_diagnostic', { code });
-});
+standardsCmd
+  .command('get <code>')
+  .description('Explain an ACC / EDT / BSLLS diagnostic code')
+  .action(async (code) => {
+    await runAndPrint('standards_get_diagnostic', { code });
+  });
+standardsCmd
+  .command('std <ref>')
+  .description('Show a standard or one clause: 783, std783, std783:1.3')
+  .action(async (ref) => {
+    await runAndPrint('standards_get', { ref });
+  });
+standardsCmd
+  .command('catalog [section]')
+  .description('Table of contents of the standards, optionally filtered by section or title')
+  .option('--deprecated', 'Include deprecated standards')
+  .action(async (section, opts) => {
+    await runAndPrint('standards_catalog', { section, includeDeprecated: opts.deprecated });
+  });
+standardsCmd
+  .command('agents-md [file]')
+  .description('Print, or add to a 1C project\'s AGENTS.md / CLAUDE.md, the instruction to follow the standards')
+  .action((file) => {
+    const rules = readStandardsRules();
+    if (!rules.ok) {
+      console.error(rules.error.message);
+      process.exitCode = 1;
+      return;
+    }
+    if (!file) {
+      process.stdout.write(standardsAgentsBlock(rules.value));
+      return;
+    }
+    const res = writeStandardsAgentsBlock(file, rules.value);
+    if (!res.ok) {
+      console.error(res.error.message);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`${res.value.action}: ${res.value.path}`);
+  });
+standardsCmd
+  .command('rules')
+  .description('Print the short set of key rules agents follow (skills/1c-standards/RULES.md)')
+  .action(() => {
+    const res = readStandardsRules();
+    if (!res.ok) {
+      console.error(res.error.message);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(res.value);
+  });
 standardsCmd.command('sources').action(async () => {
   await runAndPrint('standards_sources', {});
 });

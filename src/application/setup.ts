@@ -155,3 +155,57 @@ export function registerMcpForAgent(
   writeFileSync(configPath, JSON.stringify(updated, null, 2) + '\n', 'utf8');
   return ok({ agent, configPath, backupPath, entry: serverEntry });
 }
+
+const STANDARDS_BLOCK_START = '<!-- 1c-anything:standards:start -->';
+const STANDARDS_BLOCK_END = '<!-- 1c-anything:standards:end -->';
+
+/** Instructions for any agent (AGENTS.md / CLAUDE.md) to follow the 1C development standards. */
+export function standardsAgentsBlock(rules: string): string {
+  return [
+    STANDARDS_BLOCK_START,
+    '## Стандарты разработки 1С',
+    '',
+    'Весь код 1С, запросы, формы и метаданные, которые пишет или меняет агент, должны соответствовать стандартам',
+    'разработки 1С (https://its.1c.ru/db/v8std, практическое изложение https://v8std.ru).',
+    '',
+    '1. **До написания кода** найдите стандарты для каждого вида изменений: MCP-инструменты `standards_search`,',
+    '   `standards_catalog`, `standards_get` сервера 1c-anything или CLI `1ca standards search|catalog|std`.',
+    '2. **После написания** сверьте каждый изменённый метод с правилами ниже и найденными пунктами; исправьте',
+    '   несоответствия до отчёта. Диагностики АПК/EDT/BSLLS объясняйте через `standards_get_diagnostic`.',
+    '3. **В отчёте** ссылайтесь на пункты (`std783:1.3`) для неочевидных решений и называйте каждое отступление.',
+    '4. Существующий код вне задачи не переформатируйте и не переименовывайте; о нарушениях в нём сообщайте.',
+    '   Правила этого проекта (выше в этом файле) важнее стандартов.',
+    '',
+    rules.replace(/^# .*\n+/, '').replace(/^## /gm, '### ').trim(),
+    STANDARDS_BLOCK_END,
+    '',
+  ].join('\n');
+}
+
+/** Adds the standards block to AGENTS.md (or another file) in a project, replacing an earlier copy. */
+export function writeStandardsAgentsBlock(
+  file: string,
+  rules: string,
+): Result<{ readonly path: string; readonly action: 'created' | 'updated' | 'appended' }> {
+  const path = resolve(file);
+  const block = standardsAgentsBlock(rules);
+  try {
+    if (!existsSync(path)) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `# Agent instructions\n\n${block}`, 'utf8');
+      return ok({ path, action: 'created' });
+    }
+    const current = readFileSync(path, 'utf8');
+    const start = current.indexOf(STANDARDS_BLOCK_START);
+    const end = current.indexOf(STANDARDS_BLOCK_END);
+    if (start >= 0 && end > start) {
+      const after = current.slice(end + STANDARDS_BLOCK_END.length).replace(/^\r?\n/, '');
+      writeFileSync(path, current.slice(0, start) + block + after, 'utf8');
+      return ok({ path, action: 'updated' });
+    }
+    writeFileSync(path, `${current.replace(/\s*$/, '')}\n\n${block}`, 'utf8');
+    return ok({ path, action: 'appended' });
+  } catch (cause) {
+    return err('IO_ERROR', `Failed to write ${path}.`, { cause });
+  }
+}
