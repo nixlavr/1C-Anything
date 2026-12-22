@@ -108,9 +108,37 @@ export function uninstallSkills(
   return ok({ platform, targetDir, removed });
 }
 
+/** How an agent starts the MCP server: the package as npx runs it, or this copy run by Node. */
+export interface McpLauncher {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly kind: 'npx' | 'node';
+}
+
+export function packageVersion(): string {
+  try {
+    return (JSON.parse(readFileSync(join(resolvePackageRoot(), 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/**
+ * A copy run by npx lives in the npx cache, which npm may clear: agents then start the published package with
+ * npx, pinned to this version. A clone or a global install stays where it is and is started with Node directly.
+ */
+export function mcpLauncher(root: string = resolvePackageRoot(), platform: NodeJS.Platform = process.platform): McpLauncher {
+  if (/[\\/]_npx[\\/]/.test(root)) {
+    const args = ['-y', `1c-anything@${packageVersion()}`, 'mcp'];
+    return platform === 'win32' ? { command: 'cmd', args: ['/c', 'npx', ...args], kind: 'npx' } : { command: 'npx', args, kind: 'npx' };
+  }
+  return { command: 'node', args: [join(root, 'bin', '1ca.mjs'), 'mcp'], kind: 'node' };
+}
+
 export function registerMcpForAgent(
   agent: string,
   projectDir: string = process.cwd(),
+  launcher: McpLauncher = mcpLauncher(),
 ): Result<{ readonly agent: string; readonly configPath: string; readonly backupPath?: string; readonly entry: Record<string, unknown> }> {
   const spec = MCP_AGENT_CONFIGS[agent];
   if (!spec) {
@@ -119,7 +147,6 @@ export function registerMcpForAgent(
     });
   }
 
-  const binPath = join(resolvePackageRoot(), 'bin', '1ca.mjs');
   const configPath = resolve(projectDir, spec.file);
   mkdirSync(dirname(configPath), { recursive: true });
 
@@ -136,7 +163,7 @@ export function registerMcpForAgent(
     }
   }
 
-  const serverEntry = { command: 'node', args: [binPath, 'mcp'] };
+  const serverEntry = { command: launcher.command, args: [...launcher.args] };
   let updated: Record<string, unknown>;
   if (spec.format === 'vscode') {
     const servers = (existing.servers as Record<string, unknown> | undefined) ?? {};
@@ -145,7 +172,7 @@ export function registerMcpForAgent(
     const mcp = (existing.mcp as Record<string, unknown> | undefined) ?? {};
     updated = {
       ...existing,
-      mcp: { ...mcp, '1c-anything': { type: 'local', command: ['node', binPath, 'mcp'], enabled: true } },
+      mcp: { ...mcp, '1c-anything': { type: 'local', command: [launcher.command, ...launcher.args], enabled: true } },
     };
   } else {
     const mcpServers = (existing.mcpServers as Record<string, unknown> | undefined) ?? {};

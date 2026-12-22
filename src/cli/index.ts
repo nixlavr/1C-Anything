@@ -1,9 +1,12 @@
+import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
+import { SETUP_AGENTS, applySetup, formatChecks, formatPlan, planSetup, verifySetup } from '../application/install.js';
 import {
   MCP_AGENT_CONFIGS,
   SKILL_PLATFORM_DIRS,
   installSkills,
   listBundledSkills,
+  packageVersion,
   registerMcpForAgent,
   standardsAgentsBlock,
   uninstallSkills,
@@ -27,7 +30,7 @@ const program = new Command();
 program
   .name('1ca')
   .description('1C-Anything — unified AI toolkit for 1C:Enterprise (MCP, CLI, XML, Web UI, Vanessa, v8std)')
-  .version('0.1.0');
+  .version(packageVersion());
 
 program
   .command('mcp')
@@ -83,31 +86,75 @@ program
 
 program
   .command('setup')
-  .description('Register 1c-anything MCP server (and optionally skills) for an AI coding agent')
-  .option('--agent <agent>', `Agent target (${Object.keys(MCP_AGENT_CONFIGS).join(', ')})`, 'claude-code')
-  .option('--project-dir <dir>', 'Target project directory', process.cwd())
-  .option('--with-skills', 'Also install bundled Agent Skills for the matching platform')
-  .action((opts) => {
-    const mcpRes = registerMcpForAgent(opts.agent, opts.projectDir);
-    if (!mcpRes.ok) {
-      console.error(mcpRes.error.message);
+  .description(
+    'Set up 1C-Anything for a coding agent: MCP server, skills and BSL Language Server. Shows the plan first; ' +
+      'without a terminal it only prints the plan until run again with --yes. Verifies the installation at the end.',
+  )
+  .option('--agent <agent>', `Agent (${SETUP_AGENTS.join(', ')}); detected when omitted`)
+  .option('--project-dir <dir>', 'Project to set up (default: current directory)')
+  .option('--yes', 'Apply the plan without asking')
+  .option('--dry-run', 'Only print the plan')
+  .option('--verify', 'Only verify an existing installation')
+  .option('--no-skills', 'Do not install agent skills')
+  .option('--no-bsl', 'Do not install BSL Language Server')
+  .option('--with-skills', 'Kept for compatibility: skills are installed by default')
+  .option('--json', 'Machine-readable output')
+  .action(async (opts) => {
+    const planned = planSetup({ agent: opts.agent, projectDir: opts.projectDir, skills: opts.skills, bsl: opts.bsl });
+    if (!planned.ok) {
+      console.error(`${planned.error.message}${planned.error.remediation ? `\n${planned.error.remediation}` : ''}`);
       process.exit(1);
     }
-    const output: Record<string, unknown> = { mcp: mcpRes.value };
-    if (opts.withSkills) {
-      const skillPlatform = SKILL_PLATFORM_DIRS[opts.agent] ? opts.agent : 'agents';
-      const skillRes = installSkills(skillPlatform, opts.projectDir);
-      if (!skillRes.ok) {
-        console.error(skillRes.error.message);
-        process.exit(1);
-      }
-      output.skills = {
-        platform: skillRes.value.platform,
-        targetDir: skillRes.value.targetDir,
-        count: skillRes.value.installed.length,
-      };
+    const plan = planned.value;
+    const verify = async () => {
+      const checks = await verifySetup(plan, TOOL_REGISTRY.length, { skills: opts.skills, bsl: opts.bsl });
+      const failed = checks.some((c) => c.required && !c.ok);
+      if (failed) process.exitCode = 1;
+      return { checks, failed };
+    };
+    if (opts.verify) {
+      const { checks, failed } = await verify();
+      if (opts.json) printResult({ verified: !failed, checks }, true);
+      else console.log(`Verification\n${formatChecks(checks)}`);
+      return;
     }
-    printResult(output, false);
+    const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY) && !opts.json;
+    if (opts.dryRun || (!opts.yes && !interactive)) {
+      if (opts.json) printResult({ plan, applied: false }, true);
+      else {
+        console.log(formatPlan(plan));
+        console.log(
+          `\nNothing was changed. Show this plan to the user; after they approve it, apply it with:\n  ${plan.applyCommand}\n` +
+            'Then restart the agent (or reload its MCP servers) so it starts 1c-anything.',
+        );
+      }
+      return;
+    }
+    if (!opts.json) console.log(formatPlan(plan));
+    if (!opts.yes) {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      const answer = (await rl.question('\nApply this plan? [y/N] ')).trim().toLowerCase();
+      rl.close();
+      if (!['y', 'yes', 'д', 'да'].includes(answer)) {
+        console.log('Cancelled, nothing was changed.');
+        return;
+      }
+    }
+    const steps = await applySetup(plan, (step) => {
+      if (!opts.json) console.log(`  ${step.ok ? '✓' : '✗'} ${step.id.padEnd(10)} ${step.detail}`);
+    });
+    const { checks, failed } = await verify();
+    if (steps.some((s) => !s.ok)) process.exitCode = 1;
+    if (opts.json) {
+      printResult({ plan, applied: true, steps, verified: !failed, checks }, true);
+      return;
+    }
+    console.log(`\nVerification\n${formatChecks(checks)}`);
+    console.log(
+      failed || steps.some((s) => !s.ok)
+        ? '\nSetup is incomplete: see the ✗ lines above.'
+        : `\nDone. Restart ${plan.agent} (or reload its MCP servers) so it starts 1c-anything, then ask it to check with env_doctor.`,
+    );
   });
 
 const skillsCmd = program.command('skills').description('Manage bundled 1C Agent Skills across AI platforms');

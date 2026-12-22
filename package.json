@@ -21,6 +21,9 @@
     "hooks",
     "runtime",
     "skills",
+    "docs/specs",
+    "examples",
+    ".v8-project.example.json",
     "mcp.json",
     "README.md",
     "LICENSE"
@@ -30,6 +33,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "node --import tsx src/cli/index.ts",
     "mcp": "node ./bin/1ca.mjs mcp",
@@ -74,5 +78,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nixlavr/1C-Anything.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

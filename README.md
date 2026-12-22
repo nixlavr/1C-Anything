@@ -16,26 +16,34 @@
 
 ## Быстрый старт
 
+Скопируйте в своего ИИ-агента (Claude Code, Cursor, Gemini CLI, VS Code, OpenCode), открытого в папке проекта 1С:
+
+> Установи 1C-Anything и подключи его к этому агенту через `npx 1c-anything@latest setup` — вместе с навыками и BSL Language Server. Покажи мне план установки на согласование, затем проверь установку.
+
+Или сами, в терминале:
+
 ```bash
-npm install
-npm run build
-node ./bin/1ca.mjs doctor
+npx 1c-anything@latest setup              # план → подтверждение → установка → проверка
+npx 1c-anything@latest setup --dry-run    # только план
+npx 1c-anything@latest setup --verify     # проверить готовую установку
 ```
 
-### Подключение к AI-агентам (MCP + Skills)
+`setup` регистрирует MCP-сервер в конфиге агента (прежний файл сохраняется как `.bak`), ставит навыки и BSL Language Server, затем проверяет: сервер отвечает со всеми инструментами, навыки на месте, линтер запускается, платформа 1С найдена. Без терминала (когда его запускает агент) команда только печатает план и ничего не меняет до повторного запуска с `--yes`. Флаги: `--agent <агент>`, `--no-skills`, `--no-bsl`, `--project-dir`, `--json`.
+
+### Из исходников
 
 ```bash
-# Зарегистрировать MCP-сервер (с автоматическим .bak бэкапом существующего конфига)
-node ./bin/1ca.mjs setup --agent claude-code --with-skills
-node ./bin/1ca.mjs setup --agent cursor --with-skills
-node ./bin/1ca.mjs setup --agent gemini --with-skills
-node ./bin/1ca.mjs setup --agent vscode
-node ./bin/1ca.mjs setup --agent opencode
+git clone https://github.com/nixlavr/1C-Anything && cd 1C-Anything
+npm ci && npm run build && npm link
+cd /path/to/1c-project && 1ca setup
+```
 
-# Управление навыками (аналог switch.py на Node.js)
-node ./bin/1ca.mjs skills list
-node ./bin/1ca.mjs skills install claude-code --project-dir /path/to/1c-project
-node ./bin/1ca.mjs skills uninstall claude-code --project-dir /path/to/1c-project
+### Навыки отдельно
+
+```bash
+1ca skills list
+1ca skills install codex --project-dir /path/to/1c-project
+1ca skills uninstall codex --project-dir /path/to/1c-project
 ```
 
 ### Запуск MCP-сервера вручную
@@ -185,6 +193,17 @@ npm run build && npm run website     # собрать в website/_site и про
 ```
 
 Публикация — `.github/workflows/pages.yml` при пуше в `main`: в настройках репозитория выберите Pages → Source: GitHub Actions.
+
+## Релиз в npm
+
+`.github/workflows/release.yml` на каждый PR и пуш в `main` собирает пакет и пробует его так, как его запускают пользователи (`npx … setup` в пустом проекте). Тег `vX.Y.Z`, совпадающий с версией в `package.json`, публикует пакет в npm с provenance:
+
+```bash
+npm version patch            # меняет package.json и создаёт тег
+git push origin main --tags
+```
+
+Для публикации нужен секрет `NPM_TOKEN` (automation token; для первой публикации он обязателен) или trusted publishing на npmjs.com для `release.yml`.
 
 ## Источники и благодарности
 
