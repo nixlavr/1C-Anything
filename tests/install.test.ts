@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applySetup, detectAgent, formatPlan, planSetup, verifySetup } from '../src/application/install.js';
+import { SETUP_AGENTS, applySetup, detectAgent, formatPlan, planSetup, verifySetup } from '../src/application/install.js';
 import { globalAgentTarget, mcpLauncher, packageVersion } from '../src/application/setup.js';
 import { TOOL_REGISTRY } from '../src/contracts/index.js';
 import { resolvePlatformPath } from '../src/providers/platform/discovery.js';
@@ -143,6 +143,48 @@ test('setup: --global targets the user-level config of each agent', () => {
   assert.equal(globalAgentTarget('vscode', home, 'linux', {})?.skillsDir, join(home, '.copilot', 'skills'));
   assert.equal(globalAgentTarget('opencode', home, 'linux', { XDG_CONFIG_HOME: join(home, 'cfg') })?.mcpFile, join(home, 'cfg', 'opencode', 'opencode.json'));
   assert.equal(globalAgentTarget('nope', home), undefined);
+});
+
+test('setup: the Claude app is set up in claude_desktop_config.json, at user level only and without skills', async () => {
+  const home = mkdtempSync(join(tmpdir(), '1ca-home-'));
+  try {
+    const roaming = join(home, 'Roaming');
+    assert.deepEqual(globalAgentTarget('claude-desktop', home, 'win32', { APPDATA: roaming }), {
+      mcpFile: join(roaming, 'Claude', 'claude_desktop_config.json'),
+      format: 'mcpServers',
+    });
+    assert.equal(globalAgentTarget('claude-desktop', home, 'darwin', {})?.mcpFile, join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'));
+    assert.equal(globalAgentTarget('claude-desktop', home, 'linux', {})?.mcpFile, join(home, '.config', 'Claude', 'claude_desktop_config.json'));
+    assert.ok(SETUP_AGENTS.includes('claude-desktop'));
+    assert.equal(planSetup({ agent: 'claude-desktop', projectDir: home, home }).ok, false, 'the app has no project config');
+
+    const env = { APPDATA: roaming, XDG_CONFIG_HOME: join(home, 'cfg') };
+    const appConfig = globalAgentTarget('claude-desktop', home, process.platform, env)!.mcpFile;
+    mkdirSync(join(appConfig, '..'), { recursive: true });
+    // The app keeps its own preferences in the same file.
+    writeFileSync(appConfig, JSON.stringify({ preferences: { sidebarMode: 'chat' }, mcpServers: { other: { command: 'echo' } } }, null, 2), 'utf8');
+    const { bin } = fakePlatform(join(home, 'platforms'));
+
+    const planned = planSetup({ agent: 'claude-desktop', home, env, v8path: bin, bsl: false });
+    assert.ok(planned.ok, planned.ok ? '' : planned.error.message);
+    const plan = planned.value;
+    assert.deepEqual([plan.scope, plan.mcpConfig.file, plan.skillsDir], ['global', appConfig, undefined], 'user level without --global');
+    assert.ok(plan.skipped.some((s) => s.id === 'skills' && /no skills/.test(s.reason)), JSON.stringify(plan.skipped));
+    assert.deepEqual(plan.actions.map((a) => a.id), ['mcp']);
+    assert.match(formatPlan(plan), /Scope: +user level \(claude-desktop has no project config\)/);
+
+    const steps = await applySetup(plan);
+    assert.deepEqual(steps.map((s) => [s.id, s.ok]), [['mcp', true]]);
+    const written = JSON.parse(readFileSync(appConfig, 'utf8'));
+    assert.deepEqual(written.preferences, { sidebarMode: 'chat' }, 'the app preferences are kept');
+    assert.ok(written.mcpServers.other, 'other MCP servers are kept');
+    assert.deepEqual(written.mcpServers['1c-anything'].env, { V8PATH: bin });
+
+    const checks = await verifySetup(plan, TOOL_REGISTRY.length, { bsl: false });
+    assert.deepEqual(checks.map((c) => [c.id, c.ok]), [['mcp-config', true], ['mcp-server', true], ['platform', true]], JSON.stringify(checks));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('setup: --global with --v8path writes the user-level config, keeps it on the next run and verifies the platform', async () => {

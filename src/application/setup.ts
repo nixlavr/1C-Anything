@@ -34,10 +34,17 @@ export const MCP_AGENT_CONFIGS: Record<string, { file: string; format: McpConfig
 export interface GlobalAgentTarget {
   readonly mcpFile: string;
   readonly format: McpConfigFormat;
-  readonly skillsDir: string;
+  /** Undefined when the agent reads no skills from a folder. */
+  readonly skillsDir?: string;
   /** Recorded in the skills manifest. */
-  readonly skillsPlatform: string;
+  readonly skillsPlatform?: string;
 }
+
+/**
+ * Agents with no project-level MCP config: setup always writes their user-level one. The Claude app (its chats)
+ * keeps local MCP servers in claude_desktop_config.json.
+ */
+export const USER_LEVEL_AGENTS: readonly string[] = ['claude-desktop'];
 
 export function globalAgentTarget(
   agent: string,
@@ -71,6 +78,16 @@ export function globalAgentTarget(
         skillsDir: join(xdgConfig, 'opencode', 'skills'),
         skillsPlatform: 'opencode',
       };
+    case 'claude-desktop': {
+      // The file the app opens with Settings → Developer → Edit Config; the app also keeps its preferences there.
+      const appDir =
+        platform === 'win32'
+          ? join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'Claude')
+          : platform === 'darwin'
+            ? join(home, 'Library', 'Application Support', 'Claude')
+            : join(xdgConfig, 'Claude');
+      return { mcpFile: join(appDir, 'claude_desktop_config.json'), format: 'mcpServers' };
+    }
     default:
       return undefined;
   }

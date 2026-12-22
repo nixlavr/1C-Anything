@@ -92,7 +92,7 @@ program
   )
   .option('--agent <agent>', `Agent (${SETUP_AGENTS.join(', ')}); detected when omitted`)
   .option('--project-dir <dir>', 'Project to set up (default: current directory)')
-  .option('--global', "Set up every project of this user: the agent's user-level MCP config and skills folder")
+  .option('--global', "Set up every project of this user: the agent's user-level MCP config and skills folder (always so for claude-desktop)")
   .option(
     '--v8path <path>',
     '1C platform: the folder with 1cv8 and 1cv8c, the version folder above its bin, or a binary; passed to the MCP server as V8PATH. ' +
@@ -178,7 +178,10 @@ program
     console.log(
       failed || steps.some((s) => !s.ok)
         ? '\nSetup is incomplete: see the ✗ lines above.'
-        : `\nDone. Restart ${plan.agent} (or reload its MCP servers) so it starts 1c-anything, then ask it to check with env_doctor.`,
+        : plan.agent === 'claude-desktop'
+          ? '\nDone. Quit the Claude app completely (closing its window may leave it running) and open it again so it starts ' +
+            '1c-anything, then ask it in a chat to check with env_doctor.'
+          : `\nDone. Restart ${plan.agent} (or reload its MCP servers) so it starts 1c-anything, then ask it to check with env_doctor.`,
     );
   });
 

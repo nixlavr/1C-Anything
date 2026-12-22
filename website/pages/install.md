@@ -35,7 +35,7 @@ npx 1c-anything@latest setup --v8path "C:\Program Files\1cv8\8.3.27.2342"   # п
 
 ```text План установки (без терминала агент видит этот текст)
 1C-Anything 0.1.0 setup plan
-  Agent:    claude-code (detected by CLAUDECODE; another one: --agent claude-code|cursor|gemini|vscode|opencode)
+  Agent:    claude-code (detected by CLAUDECODE; another one: --agent claude-code|cursor|gemini|vscode|opencode|claude-desktop)
   Project:  /home/dev/erp (every project: --global)
   Platform: 8.3.27.1688 /opt/1cv8/x86_64/8.3.27.1688/1cv8, /opt/1cv8/x86_64/8.3.27.1688/1cv8c (found in PATH or the standard folders)
 
@@ -71,6 +71,8 @@ Verification
 ### Для всех проектов {#global}
 
 По умолчанию `setup` подключает 1C-Anything к одному проекту — текущей папке или `--project-dir`. С `--global` MCP-сервер и навыки пишутся в пользовательский конфиг агента и работают во всех проектах (пути — в таблице [ниже](#manual)). Для Claude Code это то же, что `claude mcp add --scope user`: запись в `~/.claude.json` и навыки в `~/.claude/skills`. Такая запись запускает `npx -y --prefix <домашняя папка> 1c-anything@<версия> mcp`: `--prefix` нужен, чтобы npx брал пакет из npm в любой папке, в том числе в клоне исходников 1C-Anything, где без него сервер не стартует. `--global` и `--project-dir` вместе не используются.
+
+Чаты приложения Claude не видят серверов Claude Code: у приложения свой конфиг, `claude_desktop_config.json`. Его заполняет `setup --agent claude-desktop` — всегда на уровне пользователя, без `--global` и `--project-dir`. Навыки из папки приложение не читает, поэтому `setup` их пропускает. После установки приложение нужно закрыть полностью и открыть снова.
 
 ### Путь к платформе {#v8path}
 
@@ -121,6 +123,7 @@ cd /path/to/my-1c-project
 | Gemini CLI | `.gemini/settings.json` | `.gemini/skills` | `~/.gemini/settings.json`, `~/.gemini/skills` |
 | VS Code | `.vscode/mcp.json` | `.agents/skills` (для Copilot: `1ca skills install copilot`) | `mcp.json` профиля (`%APPDATA%\Code\User`, `~/Library/Application Support/Code/User`, `~/.config/Code/User`), `~/.copilot/skills` |
 | OpenCode | `opencode.json` | `.opencode/skills` | `~/.config/opencode/opencode.json`, `~/.config/opencode/skills` |
+| Приложение Claude (`--agent claude-desktop`) | — | — | всегда: `claude_desktop_config.json` (`%APPDATA%\Claude`, `~/Library/Application Support/Claude`), навыки не ставятся |
 
 Навыки отдельно, в том числе для Codex, Windsurf, Cline, Roo, Kilo, Kiro, Augment и общего каталога `.agents`:
 

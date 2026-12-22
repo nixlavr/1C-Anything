@@ -17,6 +17,7 @@ import {
   type McpConfigFormat,
   type McpLauncher,
   SKILL_PLATFORM_DIRS,
+  USER_LEVEL_AGENTS,
   globalAgentTarget,
   installSkillsInto,
   listBundledSkills,
@@ -28,7 +29,7 @@ import {
   writeMcpServerEntry,
 } from './setup.js';
 
-export const SETUP_AGENTS = Object.keys(MCP_AGENT_CONFIGS);
+export const SETUP_AGENTS = [...Object.keys(MCP_AGENT_CONFIGS), ...USER_LEVEL_AGENTS];
 
 export interface SetupAction {
   readonly id: 'mcp' | 'skills' | 'bsl';
@@ -56,8 +57,9 @@ export interface SetupPlan {
   /** The project for `project`, the home folder for `global`. */
   readonly projectDir: string;
   readonly mcpConfig: { readonly file: string; readonly format: McpConfigFormat };
-  readonly skillsDir: string;
-  readonly skillsPlatform: string;
+  /** Undefined when the agent reads no skills from a folder (the Claude app). */
+  readonly skillsDir?: string;
+  readonly skillsPlatform?: string;
   /** Written to the MCP server entry as V8PATH (from --v8path). */
   readonly v8path?: string;
   readonly platform: SetupPlatform;
@@ -138,18 +140,25 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
   }
   const cwd = resolve(options.projectDir ?? process.cwd());
   const detected = options.agent ? { agent: options.agent, by: '--agent' } : detectAgent(cwd, options.env);
-  const spec = MCP_AGENT_CONFIGS[detected.agent];
-  if (!spec) {
+  if (!SETUP_AGENTS.includes(detected.agent)) {
     return err('INVALID_INPUT', `Unsupported agent: ${detected.agent}`, { remediation: `Use --agent with one of: ${SETUP_AGENTS.join(', ')}.` });
+  }
+  const spec = MCP_AGENT_CONFIGS[detected.agent];
+  if (!spec && options.projectDir) {
+    return err('INVALID_INPUT', `${detected.agent} has no project config: its MCP servers live in the user config only.`, {
+      remediation: 'Run setup without --project-dir.',
+    });
   }
 
   const home = options.home ?? homedir();
-  const scope = options.global ? 'global' : 'project';
-  const projectDir = options.global ? home : cwd;
+  // An agent with no project config (the Claude app) is always set up at user level.
+  const global = Boolean(options.global) || !spec;
+  const scope = global ? 'global' : 'project';
+  const projectDir = global ? home : cwd;
   let mcpConfig: SetupPlan['mcpConfig'];
-  let skillsDir: string;
-  let skillsPlatform: string;
-  if (options.global) {
+  let skillsDir: string | undefined;
+  let skillsPlatform: string | undefined;
+  if (global || !spec) {
     const target = globalAgentTarget(detected.agent, home, process.platform, env);
     if (!target) return err('UNSUPPORTED', `No user-level config is known for ${detected.agent}.`, { remediation: 'Set it up per project with --project-dir.' });
     mcpConfig = { file: target.mcpFile, format: target.format };
@@ -176,13 +185,13 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
   }
 
   // A user-level entry runs in every project, the 1c-anything checkout included: resolve npx from the home folder.
-  const launcher = mcpLauncher(undefined, undefined, options.global ? { prefix: home } : {});
+  const launcher = mcpLauncher(undefined, undefined, global ? { prefix: home } : {});
   const actions: SetupAction[] = [];
   const skipped: { id: SetupAction['id']; reason: string }[] = [];
 
   actions.push({
     id: 'mcp',
-    title: `Register the 1c-anything MCP server${options.global ? ' for every project of this user' : ''}`,
+    title: `Register the 1c-anything MCP server${!spec ? ` in ${detected.agent}` : global ? ' for every project of this user' : ''}`,
     target: mcpConfig.file,
     note:
       `${existsSync(mcpConfig.file) ? 'adds one entry, the current file is kept as .bak' : 'new file'}; starts as: ${[launcher.command, ...launcher.args].map(shellArg).join(' ')}` +
@@ -190,6 +199,7 @@ export function planSetup(options: SetupOptions = {}): Result<SetupPlan> {
   });
 
   if (options.skills === false) skipped.push({ id: 'skills', reason: '--no-skills' });
+  else if (!skillsDir) skipped.push({ id: 'skills', reason: `${detected.agent} reads no skills from a folder` });
   else {
     const skills = listBundledSkills();
     actions.push({ id: 'skills', title: `Install ${skills.length} agent skills`, target: skillsDir, note: skills.join(', ') });
@@ -261,7 +271,7 @@ export async function applySetup(plan: SetupPlan, onStep: (step: SetupStepResult
           : { id: 'mcp', ok: false, detail: res.error.message },
       );
     } else if (action.id === 'skills') {
-      const res = installSkillsInto(plan.skillsDir, plan.skillsPlatform);
+      const res = installSkillsInto(action.target, plan.skillsPlatform ?? 'agents');
       record(res.ok ? { id: 'skills', ok: true, detail: `${res.value.installed.length} skills in ${res.value.targetDir}` } : { id: 'skills', ok: false, detail: res.error.message });
     } else {
       const res = await installBslLs();
@@ -344,13 +354,14 @@ export async function verifySetup(
       : { id: 'mcp-server', ok: false, required: true, detail: probe.error.message },
   );
 
-  if (options.skills !== false) {
-    const missing = listBundledSkills().filter((s) => !existsSync(join(plan.skillsDir, s, 'SKILL.md')));
+  const skillsDir = plan.skillsDir;
+  if (options.skills !== false && skillsDir) {
+    const missing = listBundledSkills().filter((s) => !existsSync(join(skillsDir, s, 'SKILL.md')));
     checks.push({
       id: 'skills',
       ok: missing.length === 0,
       required: true,
-      detail: missing.length ? `missing in ${plan.skillsDir}: ${missing.join(', ')}` : `${listBundledSkills().length} skills in ${plan.skillsDir}`,
+      detail: missing.length ? `missing in ${skillsDir}: ${missing.join(', ')}` : `${listBundledSkills().length} skills in ${skillsDir}`,
     });
   }
 
@@ -398,7 +409,11 @@ export function formatPlan(plan: SetupPlan): string {
   const lines = [
     `1C-Anything ${plan.version} setup plan`,
     `  Agent:    ${plan.agent} (${plan.agentDetectedBy === '--agent' ? 'chosen with --agent' : `detected by ${plan.agentDetectedBy}`}; another one: --agent ${SETUP_AGENTS.join('|')})`,
-    plan.scope === 'global' ? '  Scope:    every project of this user (--global)' : `  Project:  ${plan.projectDir} (every project: --global)`,
+    plan.scope === 'project'
+      ? `  Project:  ${plan.projectDir} (every project: --global)`
+      : MCP_AGENT_CONFIGS[plan.agent]
+        ? '  Scope:    every project of this user (--global)'
+        : `  Scope:    user level (${plan.agent} has no project config)`,
     `  Platform: ${describePlatform(plan.platform, plan.v8path)}`,
     '',
   ];
