@@ -9,9 +9,15 @@ export interface AccDiagnostic {
   readonly severity: string;
   readonly recommendation: string;
   readonly estimated_fix_minutes: number;
-  readonly standards: readonly string[];
+  readonly standards: readonly StandardRef[];
   readonly edt_codes: readonly string[];
   readonly external_sources: readonly string[];
+}
+
+export interface StandardRef {
+  readonly standard: string;
+  readonly clause: string;
+  readonly source_url: string;
 }
 
 export interface DiagnosticSourceEntry {
@@ -30,8 +36,26 @@ export interface DiagnosticSourceFamily {
   readonly diagnostics: readonly DiagnosticSourceEntry[];
 }
 
+export interface StandardClause {
+  readonly n: string;
+  readonly text: string;
+  readonly diagnostics?: readonly string[];
+  readonly fixes?: readonly string[];
+}
+
+export interface Standard {
+  readonly id: string;
+  readonly title: string;
+  readonly intro: string;
+  readonly clauses: readonly StandardClause[];
+  readonly deprecated: boolean;
+  readonly section: readonly string[];
+  readonly url: string;
+  readonly its: string;
+}
+
 export interface StandardsSearchHit {
-  readonly kind: 'acc-diagnostic' | 'source-diagnostic';
+  readonly kind: 'standard' | 'acc-diagnostic' | 'source-diagnostic';
   readonly code: string;
   readonly family: string;
   readonly title: string;
@@ -40,6 +64,11 @@ export interface StandardsSearchHit {
   readonly standards?: readonly string[];
   readonly edtCodes?: readonly string[];
   readonly sourceUrl?: string;
+  readonly section?: readonly string[];
+  readonly snippet?: string;
+  readonly deprecated?: boolean;
+  readonly diagnostics?: readonly string[];
+  readonly relatedClauses?: readonly { readonly code: string; readonly title: string; readonly text: string }[];
   readonly score: number;
 }
 
@@ -48,6 +77,8 @@ interface StandardsCache {
   readonly accProduct: string;
   readonly accDiagnostics: readonly AccDiagnostic[];
   readonly sourceFamilies: readonly DiagnosticSourceFamily[];
+  readonly standards: readonly Standard[];
+  readonly standardsSource: { readonly repository: string; readonly revision: string; readonly license: string };
 }
 
 let cachedIndex: StandardsCache | null = null;
@@ -72,6 +103,7 @@ function loadIndex(): Result<StandardsCache> {
   const dataDir = resolveDataDir();
   const accPath = resolve(dataDir, 'acc-diagnostics.json');
   const sourcesPath = resolve(dataDir, 'diagnostic-sources.json');
+  const stdPath = resolve(dataDir, 'std.json');
 
   if (!existsSync(accPath)) {
     return err('NOT_FOUND', `Standards index not found at ${accPath}`, {
@@ -87,12 +119,24 @@ function loadIndex(): Result<StandardsCache> {
     const sourcesJson = existsSync(sourcesPath)
       ? (JSON.parse(readFileSync(sourcesPath, 'utf8')) as { families?: DiagnosticSourceFamily[] })
       : { families: [] };
+    const stdJson = existsSync(stdPath)
+      ? (JSON.parse(readFileSync(stdPath, 'utf8')) as {
+          source?: { repository?: string; revision?: string; license?: string };
+          standards?: Standard[];
+        })
+      : {};
 
     cachedIndex = {
       accProduct: accJson.source?.product ?? 'ACC',
       accVersion: accJson.source?.product_version ?? 'unknown',
       accDiagnostics: Array.isArray(accJson.diagnostics) ? accJson.diagnostics : [],
       sourceFamilies: Array.isArray(sourcesJson.families) ? sourcesJson.families : [],
+      standards: Array.isArray(stdJson.standards) ? stdJson.standards : [],
+      standardsSource: {
+        repository: stdJson.source?.repository ?? 'https://github.com/zeegin/v8std',
+        revision: stdJson.source?.revision ?? 'unknown',
+        license: stdJson.source?.license ?? 'CC0-1.0',
+      },
     };
     return ok(cachedIndex);
   } catch (cause) {
@@ -100,11 +144,77 @@ function loadIndex(): Result<StandardsCache> {
   }
 }
 
+/** Russian words change their endings: long words are matched by their stem. */
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^a-zа-яё0-9_]+/i)
-    .filter((token) => token.length >= 2);
+    .replace(/ё/g, 'е')
+    .split(/[^a-zа-я0-9_]+/i)
+    .filter((token) => token.length >= 2)
+    .map((token) => (token.length > 5 && /[а-я]/.test(token) ? token.slice(0, Math.max(5, token.length - 2)) : token));
+}
+
+/** Accepts 783, std783, #std783, std783:1.1, std783 1.1 and 783/1.1. */
+function parseStandardRef(ref: string): { readonly id: string; readonly clause?: string } | null {
+  const m = ref.trim().match(/^#?(?:std)?\s*(\d+)(?:\s*[:/ ]\s*(?:п\.?\s*)?([\dА-ЯA-Z.]+?))?\.?$/i);
+  return m ? { id: m[1], clause: m[2] } : null;
+}
+
+function snippet(text: string, tokens: readonly string[]): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const lower = flat.toLowerCase().replace(/ё/g, 'е');
+  const at = tokens.map((t) => lower.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
+  const start = Math.max(0, at - 80);
+  return `${start > 0 ? '…' : ''}${flat.slice(start, start + 280)}${start + 280 < flat.length ? '…' : ''}`;
+}
+
+function searchStandardTexts(
+  standards: readonly Standard[],
+  queryLower: string,
+  tokens: readonly string[],
+): StandardsSearchHit[] {
+  const ref = parseStandardRef(queryLower);
+  const hits: StandardsSearchHit[] = [];
+  for (const std of standards) {
+    const titleLower = std.title.toLowerCase().replace(/ё/g, 'е');
+    const sectionLower = std.section.join(' ').toLowerCase();
+    const titleScore =
+      (titleLower.includes(queryLower) ? 40 : 0) + tokens.filter((t) => titleLower.includes(t)).length * 12 +
+      tokens.filter((t) => sectionLower.includes(t)).length * 3;
+    const parts = [{ n: '', text: std.intro } as StandardClause, ...std.clauses];
+    for (const clause of parts) {
+      if (!clause.text) continue;
+      const lower = clause.text.toLowerCase().replace(/ё/g, 'е');
+      const matched = tokens.filter((t) => lower.includes(t)).length;
+      let score = titleScore + matched * 6 + (lower.includes(queryLower) ? 25 : 0);
+      if (ref && ref.id === std.id) score += ref.clause ? (ref.clause === clause.n ? 200 : 50) : 150;
+      if (tokens.length > 1 && matched === 0 && !(ref && ref.id === std.id)) continue;
+      if (score <= 0) continue;
+      if (std.deprecated) score = Math.floor(score / 2);
+      hits.push({
+        kind: 'standard',
+        code: clause.n ? `std${std.id}:${clause.n}` : `std${std.id}`,
+        family: 'std',
+        title: std.title,
+        section: std.section,
+        snippet: snippet(clause.text, tokens),
+        diagnostics: clause.diagnostics,
+        deprecated: std.deprecated || undefined,
+        sourceUrl: std.url,
+        score,
+      });
+    }
+  }
+  // One standard should not crowd out the others: keep its best clauses only.
+  const perStandard = new Map<string, number>();
+  return hits
+    .sort((a, b) => b.score - a.score)
+    .filter((hit) => {
+      const id = hit.code.split(':')[0];
+      const seen = perStandard.get(id) ?? 0;
+      perStandard.set(id, seen + 1);
+      return seen < 3;
+    });
 }
 
 function scoreText(queryLower: string, queryTokens: readonly string[], targetText: string, exactCode?: string): number {
@@ -145,12 +255,16 @@ export function searchStandards(
   const queryTokens = tokenize(trimmed);
   const hits: StandardsSearchHit[] = [];
 
+  if (!options.family || options.family === 'std') {
+    if (!options.severity) hits.push(...searchStandardTexts(indexRes.value.standards, queryLower, queryTokens));
+  }
+
   if (!options.family || options.family === 'acc') {
     for (const d of indexRes.value.accDiagnostics) {
       if (options.severity && d.severity.toLowerCase() !== options.severity.toLowerCase()) {
         continue;
       }
-      const haystack = `${d.code} ${d.description} ${d.recommendation} ${d.edt_codes.join(' ')} ${d.standards.join(' ')}`;
+      const haystack = `${d.code} ${d.description} ${d.recommendation} ${d.edt_codes.join(' ')} ${standardCodes(d).join(' ')}`;
       const score = scoreText(queryLower, queryTokens, haystack, d.code);
       if (score > 0) {
         hits.push({
@@ -160,7 +274,7 @@ export function searchStandards(
           title: d.description,
           severity: d.severity,
           recommendation: d.recommendation || undefined,
-          standards: d.standards,
+          standards: standardCodes(d),
           edtCodes: d.edt_codes,
           score,
         });
@@ -193,6 +307,83 @@ export function searchStandards(
   });
 }
 
+function standardCodes(d: AccDiagnostic): string[] {
+  return d.standards.map((ref) => `${ref.standard}:${ref.clause}`);
+}
+
+function findClause(standards: readonly Standard[], id: string, clause: string) {
+  const std = standards.find((s) => s.id === id);
+  const found = std?.clauses.find((c) => c.n === clause);
+  return std && found ? { code: `std${id}:${clause}`, title: std.title, text: found.text } : undefined;
+}
+
+/** The short set of key rules agents follow, shipped as skills/1c-standards/RULES.md. */
+export function readStandardsRules(): Result<string> {
+  const rulesPath = resolve(resolveDataDir(), '..', '..', 'skills', '1c-standards', 'RULES.md');
+  if (!existsSync(rulesPath)) {
+    return err('NOT_FOUND', `Standards rules not found at ${rulesPath}`, {
+      remediation: 'Reinstall 1c-anything: skills/1c-standards/RULES.md is part of the package.',
+    });
+  }
+  return ok(readFileSync(rulesPath, 'utf8'));
+}
+
+export function getStandard(
+  ref: string,
+): Result<
+  | (Standard & { readonly code: string })
+  | (Omit<Standard, 'clauses' | 'intro'> & { readonly code: string; readonly clause: StandardClause })
+> {
+  const indexRes = loadIndex();
+  if (!indexRes.ok) return indexRes;
+  const parsed = parseStandardRef(ref);
+  if (!parsed) return err('INVALID_INPUT', `"${ref}" is not a standard reference; use 783, std783 or std783:1.1.`);
+  const std = indexRes.value.standards.find((s) => s.id === parsed.id);
+  if (!std) {
+    return err('NOT_FOUND', `Standard std${parsed.id} is not in the local v8std index.`, {
+      remediation: 'Find the standard with standards_search or standards_catalog.',
+    });
+  }
+  if (!parsed.clause) return ok({ ...std, code: `std${std.id}` });
+  const clause = std.clauses.find((c) => c.n === parsed.clause);
+  if (!clause) {
+    return err('NOT_FOUND', `std${std.id} has no clause ${parsed.clause}.`, {
+      details: { clauses: std.clauses.map((c) => c.n) },
+    });
+  }
+  const { clauses: _clauses, intro: _intro, ...meta } = std;
+  return ok({ ...meta, code: `std${std.id}:${clause.n}`, clause });
+}
+
+export interface StandardsCatalogEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly section: string;
+  readonly clauses: number;
+  readonly deprecated?: boolean;
+}
+
+/** Table of contents of the standards; section filters by a part of the section path. */
+export function listStandards(
+  options: { readonly section?: string; readonly includeDeprecated?: boolean } = {},
+): Result<{ readonly total: number; readonly standards: readonly StandardsCatalogEntry[] }> {
+  const indexRes = loadIndex();
+  if (!indexRes.ok) return indexRes;
+  const filter = options.section?.trim().toLowerCase();
+  const standards = indexRes.value.standards
+    .filter((s) => options.includeDeprecated || !s.deprecated)
+    .filter((s) => !filter || s.section.join(' / ').toLowerCase().includes(filter) || s.title.toLowerCase().includes(filter))
+    .map((s) => ({
+      id: `std${s.id}`,
+      title: s.title,
+      section: s.section.join(' / '),
+      clauses: s.clauses.length,
+      ...(s.deprecated ? { deprecated: true } : {}),
+    }))
+    .sort((a, b) => a.section.localeCompare(b.section, 'ru') || a.title.localeCompare(b.title, 'ru'));
+  return ok({ total: standards.length, standards });
+}
+
 export function getDiagnosticByCode(code: string): Result<StandardsSearchHit> {
   const indexRes = loadIndex();
   if (!indexRes.ok) return indexRes;
@@ -209,8 +400,12 @@ export function getDiagnosticByCode(code: string): Result<StandardsSearchHit> {
       title: acc.description,
       severity: acc.severity,
       recommendation: acc.recommendation || undefined,
-      standards: acc.standards,
+      standards: standardCodes(acc),
       edtCodes: acc.edt_codes,
+      relatedClauses: acc.standards.flatMap((ref) => {
+        const found = findClause(indexRes.value.standards, ref.standard.replace(/^std/, ''), ref.clause);
+        return found ? [found] : [];
+      }),
       score: 100,
     });
   }
@@ -236,6 +431,7 @@ export function getDiagnosticByCode(code: string): Result<StandardsSearchHit> {
 
 export function listStandardsSources(): Result<{
   readonly acc: { readonly product: string; readonly version: string; readonly count: number };
+  readonly standards: { readonly repository: string; readonly revision: string; readonly license: string; readonly count: number };
   readonly families: readonly {
     readonly family: string;
     readonly repository: string;
@@ -253,6 +449,7 @@ export function listStandardsSources(): Result<{
       version: indexRes.value.accVersion,
       count: indexRes.value.accDiagnostics.length,
     },
+    standards: { ...indexRes.value.standardsSource, count: indexRes.value.standards.length },
     families: indexRes.value.sourceFamilies.map((f) => ({
       family: f.family,
       repository: f.repository,

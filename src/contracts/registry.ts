@@ -26,6 +26,8 @@ import {
 } from '../providers/platform/index.js';
 import {
   getDiagnosticByCode,
+  getStandard,
+  listStandards,
   listStandardsSources,
   searchStandards,
 } from '../providers/standards/index.js';
@@ -1091,7 +1093,8 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   defineTool({
     name: 'standards_search',
     family: 'standards',
-    description: 'Search local 1C standards and diagnostics index (ACC / v8std / BSLLS / EDT codes) by keyword, rule, or code.',
+    description:
+      'Search the 1C development standards (texts of std* clauses from v8std) and ACC / BSLLS / EDT diagnostics by keywords, a standard number or a diagnostic code. Use before writing or reviewing 1C code; family: std | acc | bslls | v8-code-style.',
     source: 'standards-index',
     readOnly: true,
     inputShape: {
@@ -1109,9 +1112,34 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     },
   }),
   defineTool({
+    name: 'standards_get',
+    family: 'standards',
+    description: 'Full text of a 1C development standard or one clause: "783", "std783" or "std783:1.1". Clauses list the diagnostics that check them.',
+    source: 'standards-index',
+    readOnly: true,
+    inputShape: { ref: z.string().describe('Standard reference: 783, std783 or std783:1.1') },
+    async run(input) {
+      return getStandard(input.ref);
+    },
+  }),
+  defineTool({
+    name: 'standards_catalog',
+    family: 'standards',
+    description: 'Table of contents of the 1C development standards: id, title and section. Filter by a part of the section or title (e.g. "запрос", "форм", "Оформление модулей").',
+    source: 'standards-index',
+    readOnly: true,
+    inputShape: {
+      section: z.string().optional(),
+      includeDeprecated: z.boolean().optional(),
+    },
+    async run(input) {
+      return listStandards(input);
+    },
+  }),
+  defineTool({
     name: 'standards_get_diagnostic',
     family: 'standards',
-    description: 'Look up exact details for an ACC, EDT, or BSLLS diagnostic code in the local v8std knowledge base.',
+    description: 'Look up an ACC, EDT, or BSLLS diagnostic code; ACC results include the texts of the standard clauses they check.',
     source: 'standards-index',
     readOnly: true,
     inputShape: { code: z.string() },

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   getDiagnosticByCode,
+  getStandard,
+  listStandards,
   listStandardsSources,
   searchStandards,
 } from '../src/providers/standards/index.js';
@@ -73,4 +75,32 @@ test('gherkin: generates, parses, and locates scenario lines in Russian', () => 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('standards: texts of std clauses are searchable and every reference in RULES.md exists', () => {
+  const sources = listStandardsSources();
+  assert.ok(sources.ok && sources.value.standards.count > 300);
+
+  const tx = searchStandards('транзакция исключение', { limit: 5, family: 'std' });
+  assert.ok(tx.ok && tx.value.hits.some((h) => h.code.startsWith('std783')), JSON.stringify(tx));
+
+  const clause = getStandard('std783:1.3');
+  assert.ok(clause.ok && 'clause' in clause.value && clause.value.clause.text.includes('ОтменитьТранзакцию'));
+  assert.equal(getStandard('#std456').ok, true);
+  assert.equal(getStandard('std456:999').ok, false);
+  assert.equal(getStandard('транзакции').ok, false);
+
+  const catalog = listStandards({ section: 'Работа с запросами' });
+  assert.ok(catalog.ok && catalog.value.standards.some((s) => s.id === 'std437'));
+
+  const acc = getDiagnosticByCode('254');
+  assert.ok(acc.ok && acc.value.relatedClauses?.some((c) => c.code === 'std437:1'));
+
+  const rules = ['RULES.md', 'SKILL.md']
+    .map((f) => readFileSync(new URL(`../skills/1c-standards/${f}`, import.meta.url), 'utf8'))
+    .join('\n');
+  const refs = [...rules.matchAll(/std(\d+)(?::([\d.]+\d))?/g)];
+  assert.ok(refs.length > 50);
+  const broken = refs.filter((m) => !getStandard(m[0]).ok).map((m) => m[0]);
+  assert.deepEqual(broken, []);
 });

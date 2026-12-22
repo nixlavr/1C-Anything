@@ -37,6 +37,7 @@
     "test:src": "node --import tsx --test tests/*.test.ts",
     "test:live": "node --import tsx --test tests/live/*.live.test.ts",
     "check": "npm run typecheck && npm run build && npm run test:src",
+    "import:v8std": "node scripts/import-v8std.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {
