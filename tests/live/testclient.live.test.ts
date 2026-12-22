@@ -31,6 +31,7 @@ describe('live TestManager → TestClient', { skip, concurrency: true }, () => {
     await stopTestClient(first.value.port);
     // A developer license limits clients per infobase, so each parallel test gets its own copy.
     cpSync(join(dir, 'ib'), join(dir, 'ib2'), { recursive: true });
+    cpSync(join(dir, 'ib'), join(dir, 'ib3'), { recursive: true });
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -40,6 +41,45 @@ describe('live TestManager → TestClient', { skip, concurrency: true }, () => {
     const { summary, client } = res.data as TestRunOutcome;
     assert.equal(summary.scenariosPassed, 3);
     assert.equal(client.stopped, true);
+  });
+
+  test('command interface, report and print form spreadsheets', async () => {
+    const target = targetFor('ib3');
+    const feature = await executeTool('tc_run_feature', { ...target, featurePath: 'examples/testclient/reports.feature' });
+    assert.ok(feature.ok, JSON.stringify(feature.error, null, 1));
+    assert.equal((feature.data as TestRunOutcome).summary.scenariosPassed, 2);
+
+    const res = await executeTool('tc_run_scenario', {
+      ...target,
+      scenarios: [
+        {
+          name: 'command tree and raw cells',
+          steps: [
+            { action: 'inspectCommands', section: 'Закупки' },
+            { action: 'selectCommand', command: 'Остатки товаров' },
+            { action: 'waitForm', title: 'Остатки товаров' },
+            { action: 'click', button: 'Сформировать' },
+            { action: 'readSpreadsheet', field: 'Результат' },
+          ],
+        },
+        { name: 'FAIL wrong cell', steps: [{ action: 'assertSpreadsheet', field: 'Результат', cell: 'R4C3', expected: '1 234,5', timeoutSec: 1 }] },
+        { name: 'FAIL missing value', steps: [{ action: 'assertSpreadsheet', contains: ['Ноутбук'], timeoutSec: 1 }] },
+        { name: 'FAIL no wildcard by default', steps: [{ action: 'assertSpreadsheet', contains: ['Сформировано *'], timeoutSec: 1 }] },
+        { name: 'FAIL unknown section', steps: [{ action: 'selectCommand', section: 'Продажи' }] },
+      ],
+    });
+    assert.equal(res.ok, false);
+    const { report } = res.error?.details as unknown as TestRunOutcome;
+    const steps = report.scenarios[0].steps;
+    assert.equal(report.scenarios[0].status, 'passed', JSON.stringify(steps.find((s) => s.status === 'failed')));
+    assert.match(JSON.stringify(steps[0].data), /"Остатки товаров"/);
+    // Raw cell text keeps the no-break space 1C uses as a thousands separator.
+    assert.deepEqual((steps[4].data as string[][])[3], ['Монитор', '', '1\u00a0234,50']);
+    const errorOf = (name: string) => report.scenarios.find((x) => x.name === name)?.steps[0];
+    assert.match(errorOf('FAIL wrong cell')?.error ?? '', /ожидалось "1 234,5", фактически "1\s234,50"/);
+    assert.match(errorOf('FAIL missing value')?.error ?? '', /нет ячейки со значением "Ноутбук"/);
+    assert.equal(errorOf('FAIL no wildcard by default')?.status, 'failed');
+    assert.match(errorOf('FAIL unknown section')?.error ?? '', /Раздел "Продажи" не найден.*Главное; Закупки/s);
   });
 
   test('attached client: inspect, form actions, and failures that must be reported', async () => {

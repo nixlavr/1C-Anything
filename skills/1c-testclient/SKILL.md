@@ -14,6 +14,8 @@ description: Test and drive 1C managed forms through the platform's own TestMana
 | Run a `.feature` file | `tc_run_feature` (`dryRun: true` only checks that every step is supported) |
 | Run JSON steps | `tc_run_scenario` |
 | Explore an unknown form | `tc_start` → `tc_inspect` (`link`, `title`) → `tc_run_scenario` with `startClient: false` → `tc_stop` |
+| Navigate sections and commands | `selectCommand` (`section`, `command` by title); list them with `inspectCommands` |
+| Check a report or print form | `assertSpreadsheet` (`rows`, `contains`, or `cell` + `expected`; `wildcard: true` for `*`), `readSpreadsheet` |
 | See actions and phrases | `tc_steps` |
 | See what is running | `tc_status` |
 
@@ -46,6 +48,8 @@ By default a run starts its own TestClient and stops it afterwards. Attached run
 - `select` needs an exact value; `Наименование (Код)` items match by name only if the name is unique in the list.
 - `assertField` compares the whole displayed text, formatted as on screen (`480 000,00`). Use `contains: true` for a part.
 - User messages are hidden while a modal error window is open: close it with `dialog` first.
+- Spreadsheets: `field` may be omitted — the first spreadsheet of the active form is used (print forms opened with `Показать()`). Empty rows and columns are ignored when comparing `rows`; the check repeats until `timeoutSec` so background generation is fine. `readSpreadsheet` returns raw text: numbers contain a no-break space.
+- Clicks and field activation are retried for 5 s: a just-opened form briefly rejects input.
 - After the first failed step the rest of the scenario is `skipped`; the next scenario still runs in the same client.
 
 ## Requirements

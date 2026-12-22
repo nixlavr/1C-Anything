@@ -71,6 +71,28 @@ test('testclient: phrases map to actions with their parameters', () => {
   assert.ok(SUPPORTED_STEP_PHRASES.length > 20);
 });
 
+test('testclient: command interface and spreadsheet phrases', async () => {
+  const res = await executeTool('tc_run_feature', { featurePath: 'examples/testclient/reports.feature', dryRun: true });
+  assert.ok(res.ok, JSON.stringify(res.error));
+  const steps = (res.data as { plan: { scenarios: { steps: Record<string, unknown>[] }[] } }).plan.scenarios.flatMap((s) => s.steps);
+  assert.deepEqual(
+    steps.filter((s) => s.action === 'selectCommand').map(({ text: _t, line: _l, ...rest }) => rest),
+    [
+      { action: 'selectCommand', section: 'Закупки', command: 'Остатки товаров' },
+      { action: 'selectCommand', section: 'Закупки' },
+      { action: 'selectCommand', command: 'Поступление товаров' },
+    ],
+  );
+  const sheets = steps.filter((s) => s.action === 'assertSpreadsheet');
+  assert.deepEqual(sheets[0].rows, [['Остатки товаров', ''], ['Товар', 'Остаток'], ['Монитор', '1 234,50'], ['Сформировано *', '']]);
+  assert.equal(sheets[0].wildcard, true);
+  assert.deepEqual([sheets[1].cell, sheets[1].expected], ['R4C3', '1 234,50']);
+  assert.deepEqual([sheets[2].field, sheets[2].contains], ['', ['Поступление товаров № *']]);
+
+  assert.match(JSON.stringify(plan('Сценарий: С\n\tИ табличный документ "Р" равен:')), /needs a table/);
+  assert.match(JSON.stringify(normalizePlan({ steps: [{ action: 'assertSpreadsheet' }] })), /requires one of rows, contains, cell/);
+});
+
 test('testclient: JSON plan is validated before 1C is launched', async () => {
   const typo = await executeTool('tc_run_scenario', { steps: [{ action: 'clik', button: 'OK' }] });
   assert.equal(typo.error?.code, 'INVALID_INPUT');

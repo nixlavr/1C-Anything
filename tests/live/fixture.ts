@@ -39,7 +39,7 @@ export function writeFixtureConfig(outputDir: string): void {
     cfgPath,
     cfg.replace(
       '<Language>Русский</Language>',
-      '<Language>Русский</Language>\n\t\t\t<Role>ПолныеПрава</Role>\n\t\t\t<Catalog>Номенклатура</Catalog>\n\t\t\t<Document>ПоступлениеТоваров</Document>',
+      '<Language>Русский</Language>\n\t\t\t<Subsystem>Закупки</Subsystem>\n\t\t\t<Role>ПолныеПрава</Role>\n\t\t\t<Catalog>Номенклатура</Catalog>\n\t\t\t<Document>ПоступлениеТоваров</Document>\n\t\t\t<DataProcessor>ОстаткиТоваров</DataProcessor>',
     ),
   );
 
@@ -47,6 +47,96 @@ export function writeFixtureConfig(outputDir: string): void {
     join(outputDir, 'Roles', 'ПолныеПрава.xml'),
     wrap(`<Role uuid="${newUuid()}"><Properties><Name>ПолныеПрава</Name>${syn('Полные права')}</Properties></Role>`),
   );
+  const writeModule = (path: readonly string[], text: string) => {
+    mkdirSync(join(outputDir, ...path.slice(0, -1)), { recursive: true });
+    writeFileSync(join(outputDir, ...path), `\uFEFF${text.replace(/\n/g, '\r\n')}`, 'utf8');
+  };
+
+  write1CXmlFile(
+    join(outputDir, 'Subsystems', 'Закупки.xml'),
+    wrap(`<Subsystem uuid="${newUuid()}"><Properties><Name>Закупки</Name>${syn('Закупки')}<IncludeInCommandInterface>true</IncludeInCommandInterface>
+<Content>${['Catalog.Номенклатура', 'Document.ПоступлениеТоваров', 'DataProcessor.ОстаткиТоваров'].map((o) => `<xr:Item xsi:type="xr:MDObjectRef">${o}</xr:Item>`).join('')}</Content>
+</Properties><ChildObjects/></Subsystem>`),
+  );
+
+  // A report-like form with a named spreadsheet field.
+  const report = 'ОстаткиТоваров';
+  const formModulePath = ['DataProcessors', report, 'Forms', 'Форма', 'Ext', 'Form', 'Module.bsl'];
+  write1CXmlFile(
+    join(outputDir, 'DataProcessors', `${report}.xml`),
+    wrap(`<DataProcessor uuid="${newUuid()}">${generated('DataProcessor', report, ['Object', 'Manager'])}
+<Properties><Name>${report}</Name>${syn('Остатки товаров')}<UseStandardCommands>true</UseStandardCommands><DefaultForm>DataProcessor.${report}.Form.Форма</DefaultForm></Properties>
+<ChildObjects><Form>Форма</Form></ChildObjects></DataProcessor>`),
+  );
+  write1CXmlFile(
+    join(outputDir, 'DataProcessors', report, 'Forms', 'Форма.xml'),
+    wrap(`<Form uuid="${newUuid()}"><Properties><Name>Форма</Name>${syn('Форма')}<FormType>Managed</FormType></Properties></Form>`),
+  );
+  write1CXmlFile(
+    join(outputDir, 'DataProcessors', report, 'Forms', 'Форма', 'Ext', 'Form.xml'),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.17">
+<ChildItems>
+<Button name="Сформировать" id="1"><Type>UsualButton</Type><CommandName>Form.Command.Сформировать</CommandName></Button>
+<SpreadSheetDocumentField name="Результат" id="2"><DataPath>Результат</DataPath></SpreadSheetDocumentField>
+</ChildItems>
+<Attributes>
+<Attribute name="Объект" id="1"><Type><v8:Type>cfg:DataProcessorObject.${report}</v8:Type></Type><MainAttribute>true</MainAttribute></Attribute>
+<Attribute name="Результат" id="2"><Type><v8:Type xmlns:mxl="http://v8.1c.ru/8.2/data/spreadsheet">mxl:SpreadsheetDocument</v8:Type></Type></Attribute>
+</Attributes>
+<Commands><Command name="Сформировать" id="1"><Title><v8:item><v8:lang>ru</v8:lang><v8:content>Сформировать</v8:content></v8:item></Title><Action>Сформировать</Action><Use><xr:Common>true</xr:Common></Use></Command></Commands>
+</Form>`,
+  );
+  writeModule(
+    formModulePath,
+    `&НаКлиенте
+Процедура Сформировать(Команда)
+
+	СформироватьНаСервере();
+
+КонецПроцедуры
+
+&НаСервере
+Процедура СформироватьНаСервере()
+
+	Результат.Очистить();
+	Результат.Область("R1C1").Текст = "Остатки товаров";
+	Результат.Область("R3C1").Текст = "Товар";
+	Результат.Область("R3C3").Текст = "Остаток";
+	Результат.Область("R4C1").Текст = "Монитор";
+	Результат.Область("R4C3").Текст = Формат(1234.5, "ЧДЦ=2");
+	Результат.Область("R5C1").Текст = "Сформировано " + Формат(ТекущаяДатаСеанса(), "ДЛФ=D");
+
+КонецПроцедуры
+`,
+  );
+
+  // A print command that opens the document with SpreadsheetDocument.Show().
+  writeModule(
+    ['Documents', 'ПоступлениеТоваров', 'Commands', 'Печать', 'Ext', 'CommandModule.bsl'],
+    `&НаКлиенте
+Процедура ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)
+
+	ПечатнаяФорма(ПараметрКоманды).Показать("Печать поступления");
+
+КонецПроцедуры
+
+&НаСервере
+Функция ПечатнаяФорма(Ссылка)
+
+	Документ = Новый ТабличныйДокумент;
+	Документ.Область("R1C1").Текст = "Поступление товаров № " + Ссылка.Номер;
+	Для Каждого СтрокаТовары Из Ссылка.Товары Цикл
+		Адрес = "R" + Формат(СтрокаТовары.НомерСтроки + 2, "ЧГ=0");
+		Документ.Область(Адрес + "C1").Текст = Строка(СтрокаТовары.Номенклатура);
+		Документ.Область(Адрес + "C2").Текст = Строка(СтрокаТовары.Количество);
+	КонецЦикла;
+	Возврат Документ;
+
+КонецФункции
+`,
+  );
+
   const rights = (object: string, names: readonly string[]) =>
     `<object><name>${object}</name>${names.map((n) => `<right><name>${n}</name><value>true</value></right>`).join('')}</object>`;
   const dataRights = ['Read', 'Insert', 'Update', 'Delete', 'View', 'Edit', 'InputByString', 'InteractiveInsert'];
@@ -57,6 +147,9 @@ export function writeFixtureConfig(outputDir: string): void {
 <setForNewObjects>true</setForNewObjects><setForAttributesByDefault>true</setForAttributesByDefault><independentRightsOfChildObjects>false</independentRightsOfChildObjects>
 ${rights('Configuration.TestClientDemo', ['Administration', 'DataAdministration', 'UpdateDataBaseConfiguration', 'ExclusiveMode', 'ActiveUsers', 'ThinClient', 'ThickClient', 'WebClient', 'MainWindowModeNormal', 'SaveUserData', 'InteractiveOpenExtDataProcessors', 'InteractiveOpenExtReports', 'Output'])}
 ${rights('Catalog.Номенклатура', dataRights)}
+${rights('Subsystem.Закупки', ['View'])}
+${rights(`DataProcessor.${report}`, ['Use', 'View'])}
+${rights('Document.ПоступлениеТоваров.Command.Печать', ['View'])}
 ${rights('Document.ПоступлениеТоваров', [...dataRights, 'Posting', 'UndoPosting', 'InteractivePosting', 'InteractiveChangeOfPosted'])}
 </Rights>`,
   );
@@ -88,7 +181,10 @@ ${attribute('Номенклатура', 'Номенклатура', '<v8:Type>cf
 ${attribute('Количество', 'Количество', number(15, 0))}
 ${attribute('Цена', 'Цена', number(15, 2))}
 ${attribute('Сумма', 'Сумма', number(15, 2))}
-</ChildObjects></TabularSection></ChildObjects></Document>`),
+</ChildObjects></TabularSection>
+<Command uuid="${newUuid()}"><Properties><Name>Печать</Name>${syn('Печать')}<Group>FormCommandBarImportant</Group>
+<CommandParameterType><v8:Type>cfg:DocumentRef.ПоступлениеТоваров</v8:Type></CommandParameterType><ParameterUseMode>Single</ParameterUseMode></Properties></Command>
+</ChildObjects></Document>`),
   );
 
   // Opening the external TestManager data processor triggers a security warning for users with

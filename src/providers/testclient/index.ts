@@ -140,7 +140,8 @@ const MANAGER_STARTUP_TIMEOUT_MS = 60_000;
 const SECURITY_WARNING_HINT =
   'A window blocks the start: usually the 1C security warning about external data processors. ' +
   'Ask the infobase owner to clear "Защита от опасных действий" for the test user (Конфигуратор → Администрирование → Пользователи), ' +
-  'or to allow this infobase in conf.cfg via DisableUnsafeActionProtection. A login window means wrong or missing credentials.';
+  'or to allow this infobase in conf.cfg via DisableUnsafeActionProtection. A login window means wrong or missing credentials; ' +
+  '"непредвиденная ошибка" means the TestManager module does not compile.';
 
 /** Picks the client to attach to when the caller does not want a fresh one. */
 function resolveExistingClient(port?: number): Result<{ port: number; pid?: number }> {

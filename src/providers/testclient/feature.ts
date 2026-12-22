@@ -21,6 +21,8 @@ export interface TestPlan {
 /** Actions understood by TestManager.epf, with their required parameters. */
 export const TEST_ACTIONS: Readonly<Record<string, { readonly required: readonly string[]; readonly description: string }>> = {
   openLink: { required: ['link'], description: 'Open a navigation link: e1cib/list/Справочник.Имя, e1cib/data/..., e1cib/app/Обработка.Имя' },
+  selectCommand: { required: [], description: 'Use the command interface: section="Продажи" and/or command="Заказы" by title' },
+  inspectCommands: { required: [], description: 'Return the command interface tree (sections, commands). section opens that section first' },
   waitForm: { required: ['title'], description: 'Wait for a form and make it current. "*" is a wildcard; without it a substring matches. timeoutSec=20' },
   waitFormClosed: { required: ['title'], description: 'Wait until the form with this exact title (or "*" pattern) is gone. timeoutSec=20' },
   inspectForm: { required: [], description: 'Return title, open forms, messages and all elements of the current form (name, title, value; visible/enabled only when false)' },
@@ -39,6 +41,8 @@ export const TEST_ACTIONS: Readonly<Record<string, { readonly required: readonly
   readTable: { required: ['table'], description: 'Return rows. columns=[...] (default all), maxRows=100, minRows fails when there are fewer' },
   assertTable: { required: ['table', 'rows'], description: 'Check that rows=[{column: value}] are present; exact=true compares count and order too' },
   assertField: { required: ['field', 'expected'], description: 'Check a displayed value (case-insensitive equality); contains=true for a substring. Optional table' },
+  readSpreadsheet: { required: [], description: 'Return cells of a spreadsheet (report, print form) as rows. field defaults to the first one on the active form; maxRows=200' },
+  assertSpreadsheet: { required: [], description: 'Check a spreadsheet: rows=[[...]] (whole content, empty rows/columns ignored), contains=[values], or cell="R1C2" + expected. wildcard=true enables "*". field optional, timeoutSec=5' },
   assertQuery: { required: ['query'], description: 'Run a 1C query in the manager infobase session; expectedCount or minCount' },
   getMessages: { required: [], description: 'Return user messages shown in the client' },
   assertMessage: { required: ['message'], description: 'Wait for a user message containing the text. Messages are hidden while a modal error window is open: close it with "dialog" first. timeoutSec=5' },
@@ -96,6 +100,27 @@ const CHOOSE = 'я выбираю (?:точное значение|по стро
 
 const RULES: readonly Rule[] = [
   rule('(?:я )?открываю навигационную ссылку {Q}', (x) => ({ action: 'openLink', link: x.q(1) })),
+  rule('в командном интерфейсе я выбираю {Q} {Q}', (x) => ({ action: 'selectCommand', section: x.q(1), command: x.q(2) })),
+  rule('в панели разделов я выбираю {Q}', (x) => ({ action: 'selectCommand', section: x.q(1) })),
+  rule('в панели функций я выбираю {Q}', (x) => ({ action: 'selectCommand', command: x.q(1) })),
+  rule('табличный документ(?: формы)?(?: с именем)? {Q} (?:стал )?равен(?: (по шаблону))?:?', (x) => ({
+    action: 'assertSpreadsheet',
+    field: x.q(1),
+    rows: x.table,
+    ...(x.m[2] ? { wildcard: true } : {}),
+  }), true),
+  rule('табличный документ(?: формы)?(?: с именем)? {Q} содержит значения(?: (по шаблону))?:?', (x) => ({
+    action: 'assertSpreadsheet',
+    field: x.q(1),
+    contains: x.table?.flat(),
+    ...(x.m[2] ? { wildcard: true } : {}),
+  }), true),
+  rule('табличный документ(?: формы)?(?: с именем)? {Q} в ячейке {Q} имеет текст {Q}', (x) => ({
+    action: 'assertSpreadsheet',
+    field: x.q(1),
+    cell: x.q(2),
+    expected: x.q(3),
+  })),
   rule(`(?:открылось окно|я жду открытия (?:окна|формы)) {Q}${TIMEOUT}`, (x) => ({
     action: 'waitForm',
     title: x.q(1),
@@ -190,6 +215,11 @@ export const SUPPORTED_STEP_PHRASES: readonly string[] = [
   'в таблице "Список" количество строк по колонке "Номер" не меньше 2',
   'я нажимаю в диалоге на кнопку "Да"',
   'я закрываю текущее окно',
+  'в командном интерфейсе я выбираю "Раздел" "Команда"',
+  'в панели разделов я выбираю "Раздел" / в панели функций я выбираю "Команда"',
+  'табличный документ "Результат" равен: / равен по шаблону: (+ таблица без заголовка, "*" — любой текст)',
+  'табличный документ "Результат" содержит значения: (+ таблица)',
+  'табличный документ "Результат" в ячейке "R1C1" имеет текст "значение"',
   'в таблице "Список" я перехожу к строке: (+ таблица с заголовком и одной строкой)',
   'в таблице "Список" я выбираю текущую строку',
   'таблица "Товары" стала равной: / таблица "Товары" содержит строки: (+ таблица)',
@@ -208,6 +238,9 @@ export function mapGherkinStep(step: GherkinStep, state: MapState): Result<TestS
     if (!m) continue;
     if (step.table && !r.needsTable) {
       return err('INVALID_INPUT', `Line ${step.line}: step "${step.text}" does not take a table`);
+    }
+    if (r.needsTable && !step.table) {
+      return err('INVALID_INPUT', `Line ${step.line}: step "${step.text}" needs a table`);
     }
     const extract: Extract = {
       m,
@@ -272,6 +305,10 @@ function normalizeStep(raw: Record<string, unknown>, where: string): Result<Test
   const missing = spec.required.filter((key) => raw[key] === undefined || raw[key] === null);
   if (missing.length > 0) {
     return err('INVALID_INPUT', `${where}: action "${String(action)}" requires ${missing.join(', ')}`);
+  }
+  const anyOf = { selectCommand: ['section', 'command'], assertSpreadsheet: ['rows', 'contains', 'cell'] }[String(action)];
+  if (anyOf && !anyOf.some((key) => raw[key] !== undefined)) {
+    return err('INVALID_INPUT', `${where}: action "${String(action)}" requires one of ${anyOf.join(', ')}`);
   }
   if (action !== 'fillRow') return ok(raw as TestStep);
 
