@@ -5,31 +5,99 @@ description: Как поставить 1C-Anything, подключить MCP-с�
 
 <div class="banner info">{{icon:info}}<p>Нужен Node.js 22 или новее. Платформа 1С 8.3 нужна для работы с базами и тестирования. XML-инструменты, стандарты и линтер работают без неё.</p></div>
 
-## Поставить
+## Одной командой {#npx}
+
+Откройте в терминале папку проекта 1С и попросите агента:
+
+<div class="agent-terminal">
+<div class="agent-terminal-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Ваш агент</span><span class="spacer"></span><button class="btn quiet copy" type="button" data-copy-text="#install-prompt">{{icon:copy}}<span>Копировать</span></button></div>
+<p class="agent-prompt"><span class="prompt-mark" aria-hidden="true">›</span><span id="install-prompt">Установи 1C-Anything и подключи его к этому агенту через <code>npx 1c-anything@latest setup</code> — вместе с навыками и BSL Language Server. Покажи мне план установки на согласование, затем проверь установку.</span></p>
+</div>
+
+Агент запустит `setup`, покажет план и после вашего «да» выполнит его с `--yes`. Можно и самому:
+
+```bash
+npx 1c-anything@latest setup              # план, вопрос «Apply this plan?», установка и проверка
+npx 1c-anything@latest setup --dry-run    # только план
+npx 1c-anything@latest setup --verify     # проверить готовую установку
+```
+
+`setup` делает четыре вещи:
+
+| Шаг | Что происходит | Отключить |
+|---|---|---|
+| MCP-сервер | запись `1c-anything` в конфиг агента, прежний файл сохраняется как `.bak`; агент запускает `npx -y 1c-anything@<версия> mcp` | — |
+| Навыки | {{count.skills}} `SKILL.md` в папку навыков агента | `--no-skills` |
+| BSL Language Server | последний релиз с GitHub (около 170 МБ, sha256 сверяется, Java внутри) в `~/.cache/1c-anything/bsl-ls` | `--no-bsl` |
+| Проверка | конфиг читается, сервер отвечает по stdio со всеми {{count.tools}} инструментами, навыки на месте, линтер запускается, найдена ли платформа 1С | — |
+
+```text План установки (без терминала агент видит этот текст)
+1C-Anything 0.1.0 setup plan
+  Agent:   claude-code (detected by CLAUDECODE; another one: --agent claude-code|cursor|gemini|vscode|opencode)
+  Project: /home/dev/erp
+
+  1. Register the 1c-anything MCP server
+     → /home/dev/erp/.mcp.json
+     new file; starts as: npx -y 1c-anything@0.1.0 mcp
+  2. Install 8 agent skills
+     → /home/dev/erp/.claude/skills
+     1c-anything, 1c-bsl-lint, 1c-cf-cfe-dt, 1c-development, 1c-standards, 1c-testclient, 1c-vanessa-testing, 1c-web-testing
+  3. Install BSL Language Server (linter) from its latest GitHub release
+     → /home/dev/.cache/1c-anything/bsl-ls
+     downloads bsl-language-server_nix.zip (about 170 MB) from github.com/1c-syntax/bsl-language-server, checks its sha256; Java is bundled
+
+Nothing was changed. Show this plan to the user; after they approve it, apply it with:
+  npx 1c-anything@0.1.0 setup --agent claude-code --yes
+```
+
+```text Проверка после установки
+Verification
+  ✓ mcp-config .mcp.json: npx -y 1c-anything@0.1.0 mcp
+  ✓ mcp-server 1c-anything 0.1.0 answers over stdio with {{count.tools}} tools
+  ✓ skills     8 skills in /home/dev/erp/.claude/skills
+  ✓ bsl        1.1.0 (/home/dev/.cache/1c-anything/bsl-ls/1.1.0/bsl-language-server/bin/bsl-language-server)
+  ✓ platform   /opt/1cv8/x86_64/8.3.27.1688/1cv8, /opt/1cv8/x86_64/8.3.27.1688/1cv8c
+```
+
+После установки перезапустите агента или перечитайте его MCP-серверы, чтобы он запустил 1c-anything.
+
+### Агенты {#agents}
+
+Агент определяется сам: по переменным окружения (Claude Code, Cursor, Gemini CLI, OpenCode), затем по файлам в проекте. Другой агент задаётся явно: `--agent cursor`.
+
+### Windows {#windows}
+
+Поставьте Node.js 22 LTS с [nodejs.org](https://nodejs.org/) или `winget install OpenJS.NodeJS.LTS`, откройте PowerShell в папке проекта:
+
+```bash
+npx 1c-anything@latest setup
+```
+
+Для Windows MCP-сервер записывается как `cmd /c npx -y 1c-anything@<версия> mcp`. Платформа ищется в `PATH`, затем в `C:\Program Files\1cv8` и `C:\Program Files (x86)\1cv8`; другой путь задаётся в `v8path` файла `.v8-project.json`.
+
+### Linux {#linux}
+
+Node.js 22 из пакетов дистрибутива, [NodeSource](https://github.com/nodesource/distributions) или `nvm`. Платформа ищется в `PATH`, затем в `/opt/1cv8` и `/opt/1C/v8.3`. Для клиента тестирования на сервере без экрана нужен Xvfb (см. ниже).
+
+### macOS {#macos}
+
+`brew install node@22`. На macOS платформа 1С ищется только в `PATH`: укажите папку с `1cv8` и `1cv8c` в `v8path` файла `.v8-project.json` или в переменной `V8PATH`.
+
+## Из исходников {#from-source}
 
 ```bash
 git clone https://github.com/nixlavr/1C-Anything
 cd 1C-Anything
 npm ci
 npm run build
-npm link            # команды 1ca и 1c-anything появятся в PATH
-1ca doctor          # что найдено: 1cv8, 1cv8c, ibcmd, oscript, браузер, конфиг проекта
-```
-
-Без `npm link` запускайте `node ./bin/1ca.mjs` вместо `1ca`.
-
-## Подключить к агенту
-
-Команда `setup` дописывает MCP-сервер в конфиг агента внутри проекта 1С. Перед изменением рядом кладётся копия `.bak`. С флагом `--with-skills` она ставит и навыки.
-
-```bash
+npm link                         # команды 1ca и 1c-anything в PATH
 cd /path/to/my-1c-project
-1ca setup --agent claude-code --with-skills   # .mcp.json + .claude/skills
-1ca setup --agent cursor --with-skills        # .cursor/mcp.json + .cursor/skills
-1ca setup --agent gemini --with-skills        # .gemini/settings.json
-1ca setup --agent vscode                      # .vscode/mcp.json (навыки — в .agents/skills)
-1ca setup --agent opencode                    # opencode.json
+1ca setup                        # то же, но MCP-сервер запускается из этой копии
 ```
+
+## Подключить вручную {#manual}
+
+Куда `setup` пишет для каждого агента:
 
 | Агент | Файл MCP | Навыки |
 |---|---|---|

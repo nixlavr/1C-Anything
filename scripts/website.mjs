@@ -147,8 +147,10 @@ function makeMarked(toc, prefix = '') {
         return codeBlock(text, language, rest.length ? rest.join(' ') : undefined);
       },
       heading({ tokens, depth }) {
-        const html = this.parser.parseInline(tokens);
-        let id = prefix + (slug(html) || `h${used.size}`);
+        let html = this.parser.parseInline(tokens);
+        const explicit = html.match(/\s*\{#([\w-]+)\}$/);
+        if (explicit) html = html.slice(0, explicit.index);
+        let id = explicit ? prefix + explicit[1] : prefix + (slug(html) || `h${used.size}`);
         while (used.has(id)) id += '-';
         used.add(id);
         if (toc && (depth === 2 || depth === 3)) toc.push({ id, depth, text: html.replace(/<[^>]+>/g, '') });
@@ -317,7 +319,7 @@ function skillsList(skills) {
 
 // ---------- layout ----------
 
-function layout({ file, title, description, body, toc, wide }) {
+function layout({ file, title, description, body, toc, wide, landing }) {
   const nav = NAV.map(
     (n) => `<a href="${n.file}"${n.file === file ? ' aria-current="page"' : ''}>${icon(n.icon)}${n.title}</a>`,
   ).join('');
@@ -364,9 +366,9 @@ function layout({ file, title, description, body, toc, wide }) {
 </header>
 <nav class="sections" aria-label="Разделы">${nav}</nav>
 <div class="sysline">${icon('info')}<span>Версия ${pkg.version}: исходники открыты, лицензия GPL-3.0. Нашли ошибку — <a href="${REPO_URL}/issues">создайте задачу</a>.</span></div>
-<div class="shell${aside ? '' : ' wide'}">
-<main id="main">
-<div class="window-head">${pair}<h1>${escapeHtml(title)}</h1></div>
+<div class="shell${aside ? '' : ' wide'}${landing ? ' landing-shell' : ''}">
+<main id="main"${landing ? ' class="landing"' : ''}>
+${landing ? '' : `<div class="window-head">${pair}<h1>${escapeHtml(title)}</h1></div>`}
 ${body}
 </main>
 ${aside}
@@ -427,7 +429,7 @@ export async function build(out = defaultOut) {
     const html = makeMarked(toc).parse(fill(body));
     writeFileSync(
       join(out, entry.file),
-      layout({ file: entry.file, title: meta.title ?? entry.title, description: meta.description ?? '', body: html, toc, wide: meta.layout === 'wide' }),
+      layout({ file: entry.file, title: meta.title ?? entry.title, description: meta.description ?? '', body: html, toc, wide: meta.layout === 'wide' || meta.layout === 'landing', landing: meta.layout === 'landing' }),
     );
   }
   const notFound = layout({
