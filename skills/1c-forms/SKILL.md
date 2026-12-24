@@ -1,12 +1,13 @@
 ---
 name: 1c-forms
-description: Create or change 1C managed forms (Form.xml + form module) in the style of 1C:Управление нашей фирмой (УНФ), the default form style — layout of document, catalog item, list, choice, data processor and dialog forms, element properties, names, style items, module areas and БСП/УНФ hooks. Use before adding or editing a form, form elements, form commands or a form module, and when reviewing forms ("сделай форму", "добавь поле на форму", "переделай форму", "форма в стиле УНФ").
+description: Create or change 1C managed forms (Form.xml + form module) in the typical 1C style (типовой стиль, as in the vendor configurations; derived from УНФ), the default form style — layout of document, catalog item, list, choice, data processor and dialog forms, element properties, names, style items, module areas and БСП/УНФ hooks. Use before adding or editing a form, form elements, form commands or a form module, and when reviewing forms ("сделай форму", "добавь поле на форму", "переделай форму", "форма в типовом стиле").
 ---
 
-# Managed forms in the УНФ style
+# Managed forms in the typical 1C style
 
-The default style for every form you create or change is the one of 1C:Управление нашей фирмой. The full
-guide is in `UNF-STYLE.md` next to this file, in Russian. It was derived from the 1814 forms of УНФ itself;
+The default style for every form you create or change is the typical style (типовой стиль): the way 1C
+builds forms in its vendor configurations. The full guide is in `TYPICAL-STYLE.md` next to this file, in
+Russian. It was derived from the 1814 own forms of the vendor configuration Управление нашей фирмой (УНФ);
 library forms (БСП, ЭДО, ГосИС, ЗУП) were left out. Read the guide sections for the kind of form before you
 write anything.
 
@@ -26,7 +27,7 @@ write anything.
 1. The project's own rules (AGENTS.md, team conventions).
 2. **Existing form:** keep its structure and extend it in the same way. Don't rebuild a form you weren't asked
    to redesign.
-3. **New form:** follow `UNF-STYLE.md`.
+3. **New form:** follow `TYPICAL-STYLE.md`.
 4. **Configuration not based on УНФ:** keep the layout, properties and names. Call УНФ modules
    (`РаботаСОтборами`, `ПечатьДокументовУНФ`, `ОтчетыУНФ`, …) only after checking they exist in
    `CommonModules`.

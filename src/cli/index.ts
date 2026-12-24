@@ -288,7 +288,7 @@ standardsCmd
   });
 standardsCmd
   .command('forms')
-  .description('Print the default style guide for managed forms, derived from УНФ (skills/1c-forms/UNF-STYLE.md)')
+  .description('Print the default typical style guide for managed forms (skills/1c-forms/TYPICAL-STYLE.md)')
   .action(() => {
     const res = readFormStyleGuide();
     if (!res.ok) {

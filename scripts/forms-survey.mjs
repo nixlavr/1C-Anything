@@ -1,6 +1,6 @@
 // Survey of the managed forms in a 1C configuration XML dump: which form properties, layouts, element
 // properties, names, style items, module areas and БСП/УНФ calls the forms use. The numbers in
-// skills/1c-forms/UNF-STYLE.md come from it (УНФ 3.0.9.3 for Kazakhstan).
+// skills/1c-forms/TYPICAL-STYLE.md come from it (УНФ 3.0.9.3 for Kazakhstan).
 //
 // usage: node scripts/forms-survey.mjs <dump/src/cf> <out.json>
 //

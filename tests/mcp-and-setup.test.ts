@@ -87,7 +87,7 @@ test('mcp: stdio server responds to initialize, tools/list, tools/call, and prom
     const rules = await client.getPrompt({ name: '1c_coding_standards' });
     const rulesText = (rules.messages[0].content as { text: string }).text;
     assert.match(rulesText, /std783:1\.3/);
-    assert.match(rulesText, /UNF-STYLE\.md/, 'the key rules point to the form style guide');
+    assert.match(rulesText, /TYPICAL-STYLE\.md/, 'the key rules point to the form style guide');
     assert.match(client.getInstructions() ?? '', /1c_form_style/);
     const forms = await client.getPrompt({ name: '1c_form_style' });
     const formsText = (forms.messages[0].content as { text: string }).text;
