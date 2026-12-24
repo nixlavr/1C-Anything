@@ -13,7 +13,7 @@ import {
   writeStandardsAgentsBlock,
 } from '../application/setup.js';
 import { TOOL_REGISTRY, executeTool } from '../contracts/index.js';
-import { readStandardsRules } from '../providers/standards/index.js';
+import { readFormStyleGuide, readStandardsRules } from '../providers/standards/index.js';
 import { startStdioMcpServer } from '../server/index.js';
 
 function printResult(value: unknown, asJson: boolean): void {
@@ -279,6 +279,18 @@ standardsCmd
   .description('Print the short set of key rules agents follow (skills/1c-standards/RULES.md)')
   .action(() => {
     const res = readStandardsRules();
+    if (!res.ok) {
+      console.error(res.error.message);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(res.value);
+  });
+standardsCmd
+  .command('forms')
+  .description('Print the default style guide for managed forms, derived from УНФ (skills/1c-forms/UNF-STYLE.md)')
+  .action(() => {
+    const res = readFormStyleGuide();
     if (!res.ok) {
       console.error(res.error.message);
       process.exitCode = 1;

@@ -10,7 +10,7 @@ description: Create, inspect, validate, build, and deploy 1C configurations (CF)
 - `cfe_init` / `cfe_scan` — extensions and `&Перед`/`&После`/`&Вместо`/`&ИзменениеИКонтроль` interceptors
 - `epf_init` / `erf_init` / `epf_validate` — external data processors and reports
 - `meta_types` / `meta_info` / `meta_validate` — all 44 metadata object types
-- `form_info` / `form_validate` — managed `Form.xml` elements, commands, events, and `Module.bsl` handler cross-check
+- `form_info` / `form_validate` — managed `Form.xml` elements, commands, events, and `Module.bsl` handler cross-check. New and changed forms follow the УНФ form style: skill `1c-forms` (`UNF-STYLE.md`)
 - `role_info` — `Rights.xml` permissions and RLS flags
 - `skd_info` — `DataCompositionSchema` datasets, queries, parameters, variants
 - `subsystem_info` — subsystem content and child subsystems

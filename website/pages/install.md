@@ -42,9 +42,9 @@ npx 1c-anything@latest setup --v8path "C:\Program Files\1cv8\8.3.27.2342"   # п
   1. Register the 1c-anything MCP server
      → /home/dev/erp/.mcp.json
      new file; starts as: npx -y 1c-anything@0.1.0 mcp
-  2. Install 8 agent skills
+  2. Install 9 agent skills
      → /home/dev/erp/.claude/skills
-     1c-anything, 1c-bsl-lint, 1c-cf-cfe-dt, 1c-development, 1c-standards, 1c-testclient, 1c-vanessa-testing, 1c-web-testing
+     1c-anything, 1c-bsl-lint, 1c-cf-cfe-dt, 1c-development, 1c-forms, 1c-standards, 1c-testclient, 1c-vanessa-testing, 1c-web-testing
   3. Install BSL Language Server (linter) from its latest GitHub release
      → /home/dev/.cache/1c-anything/bsl-ls
      downloads bsl-language-server_nix.zip (about 170 MB) from github.com/1c-syntax/bsl-language-server, checks its sha256; Java is bundled
@@ -57,7 +57,7 @@ Nothing was changed. Show this plan to the user; after they approve it, apply it
 Verification
   ✓ mcp-config .mcp.json: npx -y 1c-anything@0.1.0 mcp
   ✓ mcp-server 1c-anything 0.1.0 answers over stdio with {{count.tools}} tools
-  ✓ skills     8 skills in /home/dev/erp/.claude/skills
+  ✓ skills     9 skills in /home/dev/erp/.claude/skills
   ✓ bsl        1.1.0 (/home/dev/.cache/1c-anything/bsl-ls/1.1.0/bsl-language-server/bin/bsl-language-server)
   ✓ platform   /opt/1cv8/x86_64/8.3.27.1688/1cv8, /opt/1cv8/x86_64/8.3.27.1688/1cv8c
 ```

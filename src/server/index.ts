@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { packageVersion } from '../application/setup.js';
 import { TOOL_REGISTRY, executeTool } from '../contracts/index.js';
-import { readStandardsRules } from '../providers/standards/index.js';
+import { readFormStyleGuide, readStandardsRules } from '../providers/standards/index.js';
 
 const INSTRUCTIONS = [
   '1c-anything: tools for 1C:Enterprise development, infobases, UI testing and the 1C development standards.',
@@ -17,6 +17,9 @@ const INSTRUCTIONS = [
   'If it changes how the vendor configuration works beyond the task, stop and warn the user (what changes, what it affects,',
   'risks, narrower alternatives) and wait for explicit approval before changing anything;',
   'report the impact in a section «Влияние на типовую» (key rules, section «Изменение существующих механизмов»).',
+  'Managed forms you create or change follow the УНФ form style by default (prompt 1c_form_style, skill 1c-forms):',
+  'invisible layout groups, document layout Шапка → Страницы → Подвал, style items instead of literal colours,',
+  'element and handler names, module areas; an existing form keeps its own structure.',
 ].join(' ');
 
 export function createMcpServer(): McpServer {
@@ -72,7 +75,7 @@ export function createMcpServer(): McpServer {
               '1. Call env_doctor and config_info to verify tools and database.',
               '2. Inspect existing metadata/forms/extensions via cf_info, meta_info, form_info, cfe_scan.',
               '3. Follow the 1C development standards: read the key rules (prompt 1c_coding_standards), look up the standards for this kind of change (standards_search / standards_get), check the code against them and lint the changed modules with bsl_lint before loading it.',
-              '4. Apply changes, validate XML (xml_validate / form_validate / meta_validate / epf_validate).',
+              '4. Apply changes; forms follow the УНФ form style (prompt 1c_form_style). Validate XML (xml_validate / form_validate / meta_validate / epf_validate).',
               '5. Load into infobase (db_load_xml with backupTo / epf_build), update DB (db_update), run db_syntax_check; for extensions db_ext_check.',
               '6. Verify in live UI via web_form_action/web_exec or tc_run_scenario/tc_run_feature (TestManager + TestClient) or va_start/va_run_feature.',
             ].join('\n'),
@@ -108,6 +111,29 @@ export function createMcpServer(): McpServer {
         },
       ],
     }),
+  );
+
+  server.registerPrompt(
+    '1c_form_style',
+    {
+      description: 'The default style for 1C managed forms (from the УНФ forms): layouts of document, catalog, list, choice and dialog forms, properties, names, style items and the form module.',
+    },
+    async () => {
+      const guide = readFormStyleGuide();
+      return {
+        messages: [
+          {
+            role: 'user' as const,
+            content: {
+              type: 'text' as const,
+              text: guide.ok
+                ? `Create and change 1C managed forms following this guide.\n\n${guide.value}`
+                : `The form style guide is unavailable: ${guide.error.message}`,
+            },
+          },
+        ],
+      };
+    },
   );
 
   server.registerPrompt(

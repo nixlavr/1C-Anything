@@ -350,6 +350,17 @@ export function readStandardsRules(): Result<string> {
   return ok(readFileSync(rulesPath, 'utf8'));
 }
 
+/** The default style guide for managed forms (skills/1c-forms/UNF-STYLE.md), derived from the УНФ forms. */
+export function readFormStyleGuide(): Result<string> {
+  const guidePath = resolve(resolveDataDir(), '..', '..', 'skills', '1c-forms', 'UNF-STYLE.md');
+  if (!existsSync(guidePath)) {
+    return err('NOT_FOUND', `Form style guide not found at ${guidePath}`, {
+      remediation: 'Reinstall 1c-anything: skills/1c-forms/UNF-STYLE.md is part of the package.',
+    });
+  }
+  return ok(readFileSync(guidePath, 'utf8'));
+}
+
 export function getStandard(
   ref: string,
 ): Result<
