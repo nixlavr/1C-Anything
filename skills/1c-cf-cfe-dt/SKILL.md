@@ -42,7 +42,10 @@ the worst mistake here.
 ## Workflows
 
 **Develop an extension from sources**
-1. `cfe_init` (new extension) or `db_dump_xml` + `extension` (existing one) → edit the XML/BSL sources.
+1. `cfe_init` (new extension) or `db_dump_xml` + `extension` (existing one). Before you edit, analyse
+   the impact of every interceptor or handler that changes an existing mechanism (`RULES.md`, «Изменение
+   существующих механизмов»). If it changes the vendor configuration's behaviour beyond the task, warn the
+   user and wait for approval. Then edit the XML/BSL sources.
 2. `bsl_lint` on the sources (skill `1c-bsl-lint`), fix the findings that matter.
 3. `db_load_xml` + `extension`, `updateDb: true`, `backupTo: ".../ext-before.cfe"`.
 4. `db_ext_check` with the extension name: both `apply` and `modules` must pass.

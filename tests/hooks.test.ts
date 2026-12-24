@@ -41,6 +41,36 @@ test('standards reminder: once per session, only for .bsl edits, can be switched
   }
 });
 
+test('impact reminder: once per module when an edit adds an interceptor, can be switched off', () => {
+  const dir = mkdtempSync(join(tmpdir(), '1ca-hook-'));
+  try {
+    const opts = { throttleDir: dir };
+    const run = (file: string, toolInput: Record<string, unknown>, session = 'i1', cwd = dir) => {
+      const out = processInput({ tool_name: 'Edit', tool_input: { file_path: file, ...toolInput }, session_id: session, cwd }, opts).stdout;
+      return out ? (JSON.parse(out).hookSpecificOutput.additionalContext as string) : '';
+    };
+    const intercept = { new_string: '&После("ПередЗаписью")\nПроцедура Расш_ПередЗаписью(Отказ)\nКонецПроцедуры' };
+
+    // the first .bsl edit gets the standards reminder only: no interceptor in it
+    assert.doesNotMatch(run('/ext/Documents/Заказ/Ext/ObjectModule.bsl', { new_string: 'Процедура А()\nКонецПроцедуры' }), /1c-impact/);
+    const first = run('/ext/Documents/Заказ/Ext/ObjectModule.bsl', intercept);
+    assert.match(first, /1c-impact/);
+    assert.match(first, /Влияние на типовую/);
+    assert.doesNotMatch(first, /1c-standards\]/);
+    assert.equal(run('/ext/Documents/Заказ/Ext/ObjectModule.bsl', intercept), '');
+    // another module, the Write form, MultiEdit-style edits and the change-and-control annotation
+    assert.match(run('/ext/CommonModules/М/Ext/Module.bsl', { content: '&ИзменениеИКонтроль("Сделать")\nПроцедура Расш_Сделать()' }), /1c-impact/);
+    assert.match(run('/ext/Catalogs/К/Ext/ManagerModule.bsl', { edits: [{ new_string: '&Вместо ("Получить")' }] }), /1c-impact/);
+    assert.equal(run('/ext/Catalogs/К/Ext/Form.xml', intercept), '');
+
+    const off = mkdtempSync(join(dir, 'project-'));
+    writeFileSync(join(off, '.v8-project.json'), JSON.stringify({ impactReminder: 'off' }));
+    assert.doesNotMatch(run('/x/Module.bsl', intercept, 'i2', off), /1c-impact/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('standards block for AGENTS.md: created, then replaced in place, project text kept', async () => {
   const { writeStandardsAgentsBlock } = await import('../src/application/setup.js');
   const { readStandardsRules } = await import('../src/providers/standards/index.js');

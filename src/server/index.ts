@@ -11,6 +11,12 @@ const INSTRUCTIONS = [
   'read the key rules (prompt 1c_coding_standards, or `1ca standards rules`) before writing code,',
   'look up the standards for the task with standards_search / standards_catalog / standards_get,',
   'check the result against them, and cite std numbers for non-obvious decisions and deviations.',
+  'Before an extension, an external data processor or a configuration change alters an existing mechanism',
+  '(an interceptor, an event handler or subscription, posting, rights, exchanges, a processor that rewrites objects),',
+  'analyse its impact: callers, other interceptors (db_ext_list + cfe_scan), subscriptions, exchanges, background jobs, vendor updates.',
+  'If it changes how the vendor configuration works beyond the task, stop and warn the user (what changes, what it affects,',
+  'risks, narrower alternatives) and wait for explicit approval before changing anything;',
+  'report the impact in a section «Влияние на типовую» (key rules, section «Изменение существующих механизмов»).',
 ].join(' ');
 
 export function createMcpServer(): McpServer {

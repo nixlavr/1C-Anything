@@ -64,6 +64,11 @@ For anything not listed, call `standards_catalog` with a part of the topic name.
   silently.
 - **Typical configurations under vendor support.** Change them through an extension (`cfe_*`), and follow the
   standards inside the extension too.
+- **Changing an existing mechanism** (an interceptor, an event handler or subscription, posting, rights,
+  exchanges, or a data processor that rewrites objects) always needs an impact analysis first. If the change
+  affects the vendor configuration beyond the task, warn the user and wait for approval before you change
+  anything. Report it in a section «Влияние на типовую». The steps are in `RULES.md`, section «Изменение
+  существующих механизмов».
 - **Deprecated standards** (`deprecated: true`, marked "Устаревший стандарт") don't apply to new code. Search
   ranks them lower and the catalog hides them.
 - **"В стандарте не указано"** blocks are v8std commentary, not part of the standard. Treat them as

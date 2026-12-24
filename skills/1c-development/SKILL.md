@@ -22,6 +22,24 @@ description: Create, inspect, validate, build, and deploy 1C configurations (CF)
 - `.cf` / `.cfe` / `.dt`, backups before loads and safety rules: skill `1c-cf-cfe-dt`
 - `epf_build`, `epf_dump`
 
+## Changing existing mechanisms (mandatory)
+When an extension, an external data processor/report or a configuration change alters something that already
+works in the configuration, analyse its impact before you write code. This covers interceptors
+(`&Перед`/`&После`/`&Вместо`/`&ИзменениеИКонтроль`), event handlers, subscriptions, overridable modules,
+posting and register records, rights, exchanges, and processors that rewrite objects.
+1. Find every caller and use: search the XML dump from `db_dump_xml`. Find other interceptors of the same
+   method with `db_ext_list` + `cfe_scan`.
+2. List what else it touches: other objects, БСП subsystems, exchanges (`ОбменДанными.Загрузка`), background
+   jobs, other clients, other extensions, future vendor updates.
+3. Take the narrowest option: an overridable module (std553), `&Перед`/`&После` over `&Вместо`,
+   `ПродолжитьВызов()`, a condition limited to the task.
+4. **If the vendor configuration would behave differently outside the task, stop and warn the user before
+   changing anything.** Say what changes, what it affects, the risks and the narrower alternatives. Continue
+   only after explicit approval.
+5. Add a section «Влияние на типовую» to the report.
+
+Details: `skills/1c-standards/RULES.md`, section «Изменение существующих механизмов».
+
 ## Code standards
 Every module, query, form or metadata change follows the 1C development standards: see the `1c-standards` skill (`RULES.md` for the key rules, `standards_search` / `standards_get` for the rest). Lint changed modules with `bsl_lint` (skill `1c-bsl-lint`).
 

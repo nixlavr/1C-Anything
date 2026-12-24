@@ -1,10 +1,14 @@
 // standards-reminder.mjs — PreToolUse hook: before the first edit of a 1C module (.bsl) in a session,
-// remind the model to follow the 1C development standards (skills/1c-standards).
+// remind the model to follow the 1C development standards (skills/1c-standards). Before the first edit of
+// each module in a session that adds a method interceptor (&Перед/&После/&Вместо/&ИзменениеИКонтроль),
+// remind it to analyse the impact on the existing mechanism and warn the user (RULES.md, «Изменение
+// существующих механизмов»).
 //
 // stdin: PreToolUse JSON { tool_name, tool_input, session_id, cwd, ... }.
 // Non-blocking: emits hookSpecificOutput.additionalContext once per session.
-// Switch: "standardsReminder": "off" in .v8-project.json. Never throws.
+// Switches: "standardsReminder": "off", "impactReminder": "off" in .v8-project.json. Never throws.
 
+import { createHash } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +23,38 @@ export const REMINDER = [
   'no modal calls (std703); minimal server calls (std487). Look up the standards for this change with standards_search / standards_get,',
   'and lint the changed modules afterwards with bsl_lint (`1ca bsl lint <src> --files <module>`).',
 ].join(' ');
+
+export const IMPACT_REMINDER = [
+  '[1c-impact] This edit intercepts an existing method, so it changes a mechanism that already works in the configuration.',
+  'Before applying it: find all callers and other interceptors of this method (db_dump_xml search, db_ext_list + cfe_scan),',
+  'list what else it touches (other objects, БСП, exchanges/ОбменДанными.Загрузка, background jobs, other extensions, vendor updates),',
+  'and prefer the narrowest option (overridable module std553, &Перед/&После over &Вместо, ПродолжитьВызов(), a condition limited to the task).',
+  'If the vendor configuration would behave differently outside the task, STOP and warn the user (what changes, what it affects, risks, alternatives)',
+  'and wait for explicit approval before changing anything. Report a section «Влияние на типовую» (RULES.md, «Изменение существующих механизмов»).',
+].join(' ');
+
+const INTERCEPTOR = /&(Перед|После|Вместо|ИзменениеИКонтроль)\s*\(/i;
+
+function newText(input) {
+  const ti = input.tool_input || {};
+  const parts = [ti.new_string, ti.content];
+  for (const list of [ti.edits, ti.file_edits]) {
+    if (Array.isArray(list)) for (const e of list) parts.push(e?.new_string, e?.content);
+  }
+  return parts.filter((x) => typeof x === 'string').join('\n');
+}
+
+// Writes the once-per-session marker; returns false if it was already there.
+function firstTime(dir, name, session) {
+  const marker = join(dir, `1ca-${name}-${session}`);
+  if (existsSync(marker)) return false;
+  try {
+    writeFileSync(marker, '');
+  } catch {
+    // throttling is best-effort
+  }
+  return true;
+}
 
 function targetPath(input) {
   const ti = input.tool_input || {};
@@ -35,17 +71,22 @@ export function processInput(input, opts = {}) {
     const path = targetPath(input);
     if (!path || !path.toLowerCase().endsWith('.bsl')) return empty;
     const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-    if (getProjectSetting('standardsReminder', null, cwd, 'on') === 'off') return empty;
     const session = String(input.session_id || 'nosession').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
-    const marker = join(opts.throttleDir || tmpdir(), `1ca-standards-${session}`);
-    if (existsSync(marker)) return empty;
-    try {
-      writeFileSync(marker, '');
-    } catch {
-      // throttling is best-effort
+    const dir = opts.throttleDir || tmpdir();
+    const context = [];
+    if (getProjectSetting('standardsReminder', null, cwd, 'on') !== 'off' && firstTime(dir, 'standards', session)) {
+      context.push(REMINDER);
     }
+    if (
+      getProjectSetting('impactReminder', null, cwd, 'on') !== 'off' &&
+      INTERCEPTOR.test(newText(input)) &&
+      firstTime(dir, `impact-${createHash('sha1').update(path).digest('hex').slice(0, 12)}`, session)
+    ) {
+      context.push(IMPACT_REMINDER);
+    }
+    if (context.length === 0) return empty;
     return {
-      stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: REMINDER } }),
+      stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: context.join('\n\n') } }),
       exitCode: 0,
     };
   } catch {
