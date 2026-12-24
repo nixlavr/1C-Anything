@@ -1,6 +1,6 @@
 {
   "name": "1c-anything",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Unified AI-powered Node.js toolkit for 1C:Enterprise — MCP server, CLI, Agent Skills, XML toolkit, Vanessa Automation bridge, web client automation, and v8std standards.",
   "license": "GPL-3.0-or-later",
   "type": "module",
