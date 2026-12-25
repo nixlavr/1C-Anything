@@ -7,6 +7,8 @@ description: Test and drive 1C managed forms through the platform's own TestMana
 
 You control a real 1C window: open a form, read its elements, fill, click, check the result with a query. `tc_start` opens the client and a manager connected to it; both stay open, so each later call takes fractions of a second.
 
+The manager window («1C-Anything: менеджер тестирования») shows what it is doing: its state (waiting, running request N), the TestClient address, the current scenario and step, counters, idle time before it closes, the last error and a journal of the last 100 scenarios. «Остановить менеджер» closes the manager and leaves the client open. When the user asks what happened, they can look there.
+
 ## Quick start
 
 1. `tc_status` — reuse a running client if there is one.
