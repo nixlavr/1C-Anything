@@ -46,7 +46,13 @@ export function isRecordedProcess(
   }
   if (process.platform !== 'linux') return true;
   try {
-    const args = readFileSync(`/proc/${record.pid}/cmdline`, 'utf8').split('\0');
+    // A detached child nobody waits for stays a zombie: it answers kill(pid, 0) but has exited.
+    const stat = readFileSync(`/proc/${record.pid}/stat`, 'utf8');
+    if (stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z')) return false;
+    const cmdline = readFileSync(`/proc/${record.pid}/cmdline`, 'utf8');
+    // Empty while a launcher script (the nix 1cv8c wrapper) execs the real binary: still the same process.
+    if (cmdline === '') return true;
+    const args = cmdline.split('\0');
     return expectedArgs.every((arg) => args.includes(arg));
   } catch {
     return false;
