@@ -165,7 +165,8 @@ function makeMarked(toc, prefix = '') {
   return marked;
 }
 
-function frontMatter(source) {
+function frontMatter(text) {
+  const source = text.replace(/\r\n/g, '\n'); // a Windows checkout may have CRLF
   const m = source.match(/^---\n([\s\S]*?)\n---\n/);
   if (!m) return { meta: {}, body: source };
   const meta = {};
@@ -349,7 +350,8 @@ function layout({ file, title, description, body, toc, wide, landing }) {
 <title>${escapeHtml(pageTitle)}</title>
 <meta name="description" content="${escapeHtml(description)}">
 <meta name="color-scheme" content="dark light">
-<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/brand/favicon.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
 <link rel="preload" href="assets/fonts/golos-text-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/site.css">
 <script>try{const t=localStorage.getItem('1ca-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
@@ -357,7 +359,7 @@ function layout({ file, title, description, body, toc, wide, landing }) {
 <body>
 <a class="skip" href="#main">К содержимому</a>
 <header class="titlebar">
-  <a class="logo" href="index.html" aria-label="1C-Anything — главная">1A</a>
+  <a class="logo" href="index.html" aria-label="1C-Anything — главная"><img src="assets/brand/icon.webp" width="32" height="32" alt=""></a>
   <a class="app-name" href="index.html">1C-Anything <span>· инструменты ИИ для 1С:Предприятия</span></a>
   <span class="spacer"></span>
   <form class="search" action="tools.html" role="search">${icon('search')}<input data-search name="q" type="search" placeholder="Поиск инструмента" aria-label="Поиск инструмента"><kbd>Ctrl+K</kbd></form>

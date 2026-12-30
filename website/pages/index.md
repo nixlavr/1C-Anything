@@ -5,6 +5,7 @@ layout: landing
 ---
 
 <section class="landing-hero" aria-labelledby="intro">
+<div class="hero-text">
 <p class="hero-pill"><span>MCP</span><span>CLI</span><span>навыки</span><span>BSL LS</span><span>v8std</span></p>
 <h1 id="intro">Ваш ИИ-агент работает с 1С.<br><em>Как разработчик, а не как чат.</em></h1>
 <p class="hero-sub">Агент выгружает и загружает конфигурацию, правит XML и модули, открывает формы в живой базе, заполняет документы, проводит их и проверяет результат.</p>
@@ -14,6 +15,8 @@ layout: landing
 <a class="btn large" href="#showcase">Посмотреть пример ↓</a>
 </div>
 <p class="hero-links"><a href="{{repo}}">{{icon:github}}Исходники на GitHub</a><a href="https://www.npmjs.com/package/1c-anything">{{icon:package}}Пакет npm</a></p>
+</div>
+<div class="hero-box" aria-hidden="true"><img class="on-dark" src="assets/brand/box-dark.webp" width="532" height="800" alt=""><img class="on-light" src="assets/brand/box-light.webp" width="529" height="800" alt=""></div>
 </section>
 
 <section class="setup-card" id="install" aria-labelledby="install-title">

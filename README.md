@@ -1,9 +1,29 @@
-# 1C-Anything
+<h1 align="center">
+  <a href="https://nixlavr.github.io/1C-Anything/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="website/assets/brand/logo-dark.webp">
+      <img src="website/assets/brand/logo-light.webp" alt="1C-Anything" width="250" height="320">
+    </picture>
+  </a>
+</h1>
 
-[![Сайт](https://img.shields.io/badge/сайт-nixlavr.github.io%2F1C--Anything-2f6be0)](https://nixlavr.github.io/1C-Anything/)
-[![Website](https://github.com/nixlavr/1C-Anything/actions/workflows/pages.yml/badge.svg)](https://github.com/nixlavr/1C-Anything/actions/workflows/pages.yml)
+<p align="center"><b>Ваш ИИ-агент работает с 1С. Как разработчик, а не как чат.</b></p>
 
-**Документация: [https://nixlavr.github.io/1C-Anything/](https://nixlavr.github.io/1C-Anything/)** — [установка](https://nixlavr.github.io/1C-Anything/install.html) · [инструменты](https://nixlavr.github.io/1C-Anything/tools.html) · [тестирование](https://nixlavr.github.io/1C-Anything/testing.html) · [примеры](https://nixlavr.github.io/1C-Anything/examples.html)
+<p align="center">
+  <a href="https://nixlavr.github.io/1C-Anything/"><img alt="Сайт" src="https://img.shields.io/badge/сайт-документация-f4b400?labelColor=151a21"></a>
+  <a href="https://www.npmjs.com/package/1c-anything"><img alt="Пакет npm" src="https://img.shields.io/npm/v/1c-anything?color=f4b400&labelColor=151a21"></a>
+  <a href="https://nodejs.org/"><img alt="Node.js 22 или новее" src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022-00bfd0?labelColor=151a21"></a>
+  <a href="LICENSE"><img alt="Лицензия GPL-3.0-or-later" src="https://img.shields.io/badge/лицензия-GPL--3.0-00bfd0?labelColor=151a21"></a>
+  <a href="https://github.com/nixlavr/1C-Anything/actions/workflows/pages.yml"><img alt="Сборка сайта" src="https://github.com/nixlavr/1C-Anything/actions/workflows/pages.yml/badge.svg"></a>
+</p>
+
+<p align="center">
+  <a href="https://nixlavr.github.io/1C-Anything/install.html">Установка</a> ·
+  <a href="https://nixlavr.github.io/1C-Anything/tools.html">Инструменты</a> ·
+  <a href="https://nixlavr.github.io/1C-Anything/testing.html">Тестирование</a> ·
+  <a href="https://nixlavr.github.io/1C-Anything/standards.html">Стандарты</a> ·
+  <a href="https://nixlavr.github.io/1C-Anything/examples.html">Примеры</a>
+</p>
 
 Единый AI-инструментарий на **Node.js / TypeScript** для работы с **1С:Предприятие 8.3**:
 разработка, анализ/генерация/валидация XML, операции с информационными базами, работа в живой базе через веб-клиент и Vanessa Automation (открытие форм, заполнение данных, тестирование), а также локальный поиск по стандартам и диагностикам v8std/ACC/BSLLS.
@@ -211,7 +231,7 @@ VA_EPF=/path/vanessa-automation-single.epf CLIENT_MCP_CFE=/path/client_mcp.cfe n
 
 ## Сайт
 
-Исходники в `website/`: страницы на Markdown (`website/pages`), стили по UI-киту NexForm Enterprise (`website/assets`), шрифты Golos Text и JetBrains Mono (OFL). Таблица инструментов, фразы Gherkin, навыки и счётчики собираются из кода, поэтому сайт не расходится с реестром.
+Исходники в `website/`: страницы на Markdown (`website/pages`), стили в `website/assets/site.css`, логотип в `website/assets/brand`, шрифты Golos Text и JetBrains Mono (OFL). Цвета взяты из логотипа: янтарный `#f4b400`, чернильный `#151a21`, бирюзовый `#00bfd0`; есть тёмная и светлая темы. Таблица инструментов, фразы Gherkin, навыки и счётчики собираются из кода, поэтому сайт не расходится с реестром.
 
 ```bash
 npm run build && npm run website     # собрать в website/_site и проверить ссылки и якоря
